@@ -28,7 +28,7 @@ TLS_SETTING := $(if $(filter $(OCI_BIN),podman),--tls-verify=false,)
 GO_BUILD_OPTS ?= CGO_ENABLED=0 GO111MODULE=on
 GO_TAGS ?= -tags no_openssl
 GO_FLAGS ?= -mod vendor
-GOLANGCI_LINT_VERSION ?= v2.7.2
+GOLANGCI_LINT_VERSION ?= v2.16.0
 
 all: lint build
 
