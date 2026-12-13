@@ -30,8 +30,24 @@ import (
 const ovsPortOwner = "ovs-cni.network.kubevirt.io"
 const defaultOVSSocket = "unix:/var/run/openvswitch/db.sock"
 const (
-	bridgeTable = "Bridge"
-	ovsTable    = "Open_vSwitch"
+	bridgeTable    = "Bridge"
+	ovsTable       = "Open_vSwitch"
+	interfaceTable = "Interface"
+	portTable      = "Port"
+	mirrorTable    = "Mirror"
+
+	opSelect = "select"
+	opInsert = "insert"
+	opMutate = "mutate"
+	opDelete = "delete"
+
+	nameColumn  = "name"
+	errorColumn = "error"
+	uuidColumn  = "_uuid"
+	ownerKey    = "owner"
+
+	contNetnsKey = "contNetns"
+	contIfaceKey = "contIface"
 )
 
 var (
@@ -181,8 +197,8 @@ func (ovsd *OvsBridgeDriver) CreatePort(intfName, contNetnsPath, contIfaceName, 
 
 // DeletePort Delete a port from OVS
 func (ovsd *OvsBridgeDriver) DeletePort(intfName string) error {
-	condition := ovsdb.NewCondition("name", ovsdb.ConditionEqual, intfName)
-	row, err := ovsd.findByCondition("Port", condition, nil)
+	condition := ovsdb.NewCondition(nameColumn, ovsdb.ConditionEqual, intfName)
+	row, err := ovsd.findByCondition(portTable, condition, nil)
 	if err != nil {
 		return err
 	}
@@ -191,13 +207,13 @@ func (ovsd *OvsBridgeDriver) DeletePort(intfName string) error {
 	if err != nil {
 		return fmt.Errorf("get external ids: %v", err)
 	}
-	if externalIDs["owner"] != ovsPortOwner {
+	if externalIDs[ownerKey] != ovsPortOwner {
 		return fmt.Errorf("port not created by ovs-cni")
 	}
 
 	// We make a select transaction using the interface name
 	// Then get the Port UUID from it
-	portUUID := row["_uuid"].(ovsdb.UUID)
+	portUUID := row[uuidColumn].(ovsdb.UUID)
 
 	intfOp := deleteInterfaceOperation(intfName)
 
@@ -233,9 +249,9 @@ func getExternalIDs(row map[string]interface{}) (map[string]string, error) {
 // BridgeList returns available ovs bridge names
 func (ovsd *OvsDriver) BridgeList() ([]string, error) {
 	selectOp := []ovsdb.Operation{{
-		Op:      "select",
-		Table:   "Bridge",
-		Columns: []string{"name"},
+		Op:      opSelect,
+		Table:   bridgeTable,
+		Columns: []string{nameColumn},
 	}}
 
 	transactionResult, err := ovsd.ovsdbTransact(selectOp)
@@ -254,7 +270,7 @@ func (ovsd *OvsDriver) BridgeList() ([]string, error) {
 
 	bridges := []string{}
 	for _, bridge := range operationResult.Rows {
-		bridges = append(bridges, fmt.Sprintf("%v", bridge["name"]))
+		bridges = append(bridges, fmt.Sprintf("%v", bridge[nameColumn]))
 	}
 
 	return bridges, nil
@@ -262,10 +278,10 @@ func (ovsd *OvsDriver) BridgeList() ([]string, error) {
 
 // GetOFPortOpState retrieves link state of the OF port
 func (ovsd *OvsDriver) GetOFPortOpState(portName string) (string, error) {
-	condition := ovsdb.NewCondition("name", ovsdb.ConditionEqual, portName)
+	condition := ovsdb.NewCondition(nameColumn, ovsdb.ConditionEqual, portName)
 	selectOp := []ovsdb.Operation{{
-		Op:      "select",
-		Table:   "Interface",
+		Op:      opSelect,
+		Table:   interfaceTable,
 		Columns: []string{"link_state"},
 		Where:   []ovsdb.Condition{condition},
 	}}
@@ -293,10 +309,10 @@ func (ovsd *OvsDriver) GetOFPortOpState(portName string) (string, error) {
 
 // GetOFPortVlanState retrieves port vlan state of the OF port
 func (ovsd *OvsDriver) GetOFPortVlanState(portName string) (string, *uint, []uint, error) {
-	condition := ovsdb.NewCondition("name", ovsdb.ConditionEqual, portName)
+	condition := ovsdb.NewCondition(nameColumn, ovsdb.ConditionEqual, portName)
 	selectOp := []ovsdb.Operation{{
-		Op:      "select",
-		Table:   "Port",
+		Op:      opSelect,
+		Table:   portTable,
 		Columns: []string{"vlan_mode", "tag", "trunks"},
 		Where:   []ovsdb.Condition{condition},
 	}}
@@ -374,8 +390,8 @@ func (ovsd *OvsBridgeDriver) CreateMirror(bridgeName, mirrorName string) error {
 
 // IsMirrorUsed Checks if a mirror of a specific bridge is used (it contains at least a portUUID)
 func (ovsd *OvsBridgeDriver) IsMirrorUsed(bridgeName, mirrorName string) (bool, error) {
-	condition := ovsdb.NewCondition("name", ovsdb.ConditionEqual, mirrorName)
-	row, err := ovsd.findByCondition("Mirror", condition, nil)
+	condition := ovsdb.NewCondition(nameColumn, ovsdb.ConditionEqual, mirrorName)
+	row, err := ovsd.findByCondition(mirrorTable, condition, nil)
 	if err != nil {
 		return false, err
 	}
@@ -390,8 +406,8 @@ func (ovsd *OvsBridgeDriver) IsMirrorUsed(bridgeName, mirrorName string) (bool, 
 
 // DeleteMirror Removes a mirror of a specific bridge
 func (ovsd *OvsBridgeDriver) DeleteMirror(bridgeName, mirrorName string) error {
-	condition := ovsdb.NewCondition("name", ovsdb.ConditionEqual, mirrorName)
-	row, err := ovsd.findByCondition("Mirror", condition, nil)
+	condition := ovsdb.NewCondition(nameColumn, ovsdb.ConditionEqual, mirrorName)
+	row, err := ovsd.findByCondition(mirrorTable, condition, nil)
 	if err != nil {
 		return err
 	}
@@ -400,11 +416,11 @@ func (ovsd *OvsBridgeDriver) DeleteMirror(bridgeName, mirrorName string) error {
 	if err != nil {
 		return fmt.Errorf("get external ids: %v", err)
 	}
-	if externalIDs["owner"] != ovsPortOwner {
+	if externalIDs[ownerKey] != ovsPortOwner {
 		return fmt.Errorf("mirror not created by ovs-cni")
 	}
 
-	mirrorUUID := row["_uuid"].(ovsdb.UUID)
+	mirrorUUID := row[uuidColumn].(ovsdb.UUID)
 
 	deleteOp := deleteMirrorOperation(mirrorName)
 	detachFromBridgeOp := detachMirrorFromBridgeOperation(mirrorUUID, bridgeName)
@@ -475,38 +491,38 @@ func (ovsd *OvsBridgeDriver) DetachPortFromMirrorConsumer(portUUIDStr, mirrorNam
 
 // GetMirrorUUID Retrieves the UUID of a mirror from its name
 func (ovsd *OvsBridgeDriver) GetMirrorUUID(mirrorName string) (ovsdb.UUID, error) {
-	condition := ovsdb.NewCondition("name", ovsdb.ConditionEqual, mirrorName)
-	row, err := ovsd.findByCondition("Mirror", condition, nil)
+	condition := ovsdb.NewCondition(nameColumn, ovsdb.ConditionEqual, mirrorName)
+	row, err := ovsd.findByCondition(mirrorTable, condition, nil)
 	if err != nil {
 		return ovsdb.UUID{}, err
 	}
 
 	// We make a select transaction using the interface name
 	// Then get the Mirror UUID from it
-	mirrorUUID := row["_uuid"].(ovsdb.UUID)
+	mirrorUUID := row[uuidColumn].(ovsdb.UUID)
 
 	return mirrorUUID, nil
 }
 
 // GetPortUUID Retrieves the UUID of a port from its name
 func (ovsd *OvsBridgeDriver) GetPortUUID(portName string) (ovsdb.UUID, error) {
-	condition := ovsdb.NewCondition("name", ovsdb.ConditionEqual, portName)
-	row, err := ovsd.findByCondition("Port", condition, nil)
+	condition := ovsdb.NewCondition(nameColumn, ovsdb.ConditionEqual, portName)
+	row, err := ovsd.findByCondition(portTable, condition, nil)
 	if err != nil {
 		return ovsdb.UUID{}, err
 	}
 
 	// We make a select transaction using the interface name
 	// Then get the Port UUID from it
-	portUUID := row["_uuid"].(ovsdb.UUID)
+	portUUID := row[uuidColumn].(ovsdb.UUID)
 
 	return portUUID, nil
 }
 
 // IsMirrorConsumerAlreadyAttached Checks if the 'output_port' column of a mirror consumer contains a port UUID
 func (ovsd *OvsDriver) IsMirrorConsumerAlreadyAttached(mirrorName string) (bool, error) {
-	condition := ovsdb.NewCondition("name", ovsdb.ConditionEqual, mirrorName)
-	row, err := ovsd.findByCondition("Mirror", condition, nil)
+	condition := ovsdb.NewCondition(nameColumn, ovsdb.ConditionEqual, mirrorName)
+	row, err := ovsd.findByCondition(mirrorTable, condition, nil)
 	if err != nil {
 		return false, err
 	}
@@ -527,7 +543,7 @@ func (ovsd *OvsDriver) CheckMirrorProducerWithPorts(mirrorName string, ingress, 
 	portUUID := ovsdb.UUID{GoUUID: portUUIDStr}
 
 	var conditions []ovsdb.Condition = []ovsdb.Condition{}
-	conditionName := ovsdb.NewCondition("name", ovsdb.ConditionEqual, mirrorName)
+	conditionName := ovsdb.NewCondition(nameColumn, ovsdb.ConditionEqual, mirrorName)
 	conditions = append(conditions, conditionName)
 	if ingress {
 		// select_src_port = Ports on which arriving packets are selected for mirroring
@@ -550,7 +566,7 @@ func (ovsd *OvsDriver) CheckMirrorConsumerWithPorts(mirrorName string, portUUIDS
 	portUUID := ovsdb.UUID{GoUUID: portUUIDStr}
 
 	var conditions []ovsdb.Condition = []ovsdb.Condition{}
-	conditionName := ovsdb.NewCondition("name", ovsdb.ConditionEqual, mirrorName)
+	conditionName := ovsdb.NewCondition(nameColumn, ovsdb.ConditionEqual, mirrorName)
 	conditions = append(conditions, conditionName)
 
 	// output_port = Output port for selected packets
@@ -564,12 +580,12 @@ func (ovsd *OvsDriver) CheckMirrorConsumerWithPorts(mirrorName string, portUUIDS
 
 // IsMirrorPresent Checks if the Mirror entry already exists
 func (ovsd *OvsDriver) IsMirrorPresent(mirrorName string) (bool, error) {
-	condition := ovsdb.NewCondition("name", ovsdb.ConditionEqual, mirrorName)
+	condition := ovsdb.NewCondition(nameColumn, ovsdb.ConditionEqual, mirrorName)
 	selectOp := []ovsdb.Operation{{
-		Op:      "select",
-		Table:   "Mirror",
+		Op:      opSelect,
+		Table:   mirrorTable,
 		Where:   []ovsdb.Condition{condition},
-		Columns: []string{"name"},
+		Columns: []string{nameColumn},
 	}}
 
 	transactionResult, err := ovsd.ovsdbTransact(selectOp)
@@ -595,12 +611,12 @@ func (ovsd *OvsDriver) IsMirrorPresent(mirrorName string) (bool, error) {
 
 // IsBridgePresent Checks if the bridge entry already exists
 func (ovsd *OvsDriver) IsBridgePresent(bridgeName string) (bool, error) {
-	condition := ovsdb.NewCondition("name", ovsdb.ConditionEqual, bridgeName)
+	condition := ovsdb.NewCondition(nameColumn, ovsdb.ConditionEqual, bridgeName)
 	selectOp := []ovsdb.Operation{{
-		Op:      "select",
-		Table:   "Bridge",
+		Op:      opSelect,
+		Table:   bridgeTable,
 		Where:   []ovsdb.Condition{condition},
-		Columns: []string{"name"},
+		Columns: []string{nameColumn},
 	}}
 
 	transactionResult, err := ovsd.ovsdbTransact(selectOp)
@@ -626,33 +642,33 @@ func (ovsd *OvsDriver) IsBridgePresent(bridgeName string) (bool, error) {
 
 // FindBridgeByInterface returns name of the bridge that contains provided interface
 func (ovsd *OvsDriver) FindBridgeByInterface(ifaceName string) (string, error) {
-	iface, err := ovsd.findByCondition("Interface",
-		ovsdb.NewCondition("name", ovsdb.ConditionEqual, ifaceName),
-		[]string{"name", "_uuid"})
+	iface, err := ovsd.findByCondition(interfaceTable,
+		ovsdb.NewCondition(nameColumn, ovsdb.ConditionEqual, ifaceName),
+		[]string{nameColumn, uuidColumn})
 	if err != nil {
 		return "", fmt.Errorf("failed to find interface %s: %v", ifaceName, err)
 	}
-	port, err := ovsd.findByCondition("Port",
-		ovsdb.NewCondition("interfaces", ovsdb.ConditionIncludes, iface["_uuid"]),
-		[]string{"name", "_uuid"})
+	port, err := ovsd.findByCondition(portTable,
+		ovsdb.NewCondition("interfaces", ovsdb.ConditionIncludes, iface[uuidColumn]),
+		[]string{nameColumn, uuidColumn})
 	if err != nil {
 		return "", fmt.Errorf("failed to find port %s: %v", ifaceName, err)
 	}
-	bridge, err := ovsd.findByCondition("Bridge",
-		ovsdb.NewCondition("ports", ovsdb.ConditionIncludes, port["_uuid"]),
-		[]string{"name"})
+	bridge, err := ovsd.findByCondition(bridgeTable,
+		ovsdb.NewCondition("ports", ovsdb.ConditionIncludes, port[uuidColumn]),
+		[]string{nameColumn})
 	if err != nil {
 		return "", fmt.Errorf("failed to find bridge for %s: %v", ifaceName, err)
 	}
-	return fmt.Sprintf("%v", bridge["name"]), nil
+	return fmt.Sprintf("%v", bridge[nameColumn]), nil
 }
 
 // GetOvsPortForContIface Return ovs port name for an container interface
 func (ovsd *OvsDriver) GetOvsPortForContIface(contIface, contNetnsPath string) (string, bool, error) {
 	searchMap := map[string]string{
-		"contNetns": contNetnsPath,
-		"contIface": contIface,
-		"owner":     ovsPortOwner,
+		contNetnsKey: contNetnsPath,
+		contIfaceKey: contIface,
+		ownerKey:     ovsPortOwner,
 	}
 	ovsmap, err := ovsdb.NewOvsMap(searchMap)
 	if err != nil {
@@ -660,8 +676,8 @@ func (ovsd *OvsDriver) GetOvsPortForContIface(contIface, contNetnsPath string) (
 	}
 
 	condition := ovsdb.NewCondition("external_ids", ovsdb.ConditionIncludes, ovsmap)
-	colums := []string{"name", "external_ids"}
-	port, err := ovsd.findByCondition("Port", condition, colums)
+	colums := []string{nameColumn, "external_ids"}
+	port, err := ovsd.findByCondition(portTable, condition, colums)
 	if err != nil {
 		if errors.Is(err, errObjectNotFound) {
 			return "", false, nil
@@ -669,7 +685,7 @@ func (ovsd *OvsDriver) GetOvsPortForContIface(contIface, contNetnsPath string) (
 		return "", false, err
 	}
 
-	return fmt.Sprintf("%v", port["name"]), true, nil
+	return fmt.Sprintf("%v", port[nameColumn]), true, nil
 }
 
 // CleanEmptyMirrors removes all empty mirrors
@@ -692,9 +708,9 @@ func (ovsd *OvsBridgeDriver) CleanEmptyMirrors() error {
 // FindInterfacesWithError returns the interfaces which are in error state
 func (ovsd *OvsDriver) FindInterfacesWithError() ([]string, error) {
 	selectOp := ovsdb.Operation{
-		Op:      "select",
-		Columns: []string{"name", "error"},
-		Table:   "Interface",
+		Op:      opSelect,
+		Columns: []string{nameColumn, errorColumn},
+		Table:   interfaceTable,
 	}
 	transactionResult, err := ovsd.ovsdbTransact([]ovsdb.Operation{selectOp})
 	if err != nil {
@@ -713,7 +729,7 @@ func (ovsd *OvsDriver) FindInterfacesWithError() ([]string, error) {
 		if !hasError(row) {
 			continue
 		}
-		names = append(names, fmt.Sprintf("%v", row["name"]))
+		names = append(names, fmt.Sprintf("%v", row[nameColumn]))
 	}
 	if len(names) > 0 {
 		log.Printf("found %d interfaces with error", len(names))
@@ -723,8 +739,8 @@ func (ovsd *OvsDriver) FindInterfacesWithError() ([]string, error) {
 
 // InterfaceHasError checks whether a specific interface is in error state
 func (ovsd *OvsDriver) InterfaceHasError(ifaceName string) (bool, error) {
-	condition := ovsdb.NewCondition("name", ovsdb.ConditionEqual, ifaceName)
-	row, err := ovsd.findByCondition("Interface", condition, []string{"error"})
+	condition := ovsdb.NewCondition(nameColumn, ovsdb.ConditionEqual, ifaceName)
+	row, err := ovsd.findByCondition(interfaceTable, condition, []string{errorColumn})
 	if err != nil {
 		if errors.Is(err, errObjectNotFound) {
 			return false, nil
@@ -735,7 +751,7 @@ func (ovsd *OvsDriver) InterfaceHasError(ifaceName string) (bool, error) {
 }
 
 func hasError(row map[string]interface{}) bool {
-	v := row["error"]
+	v := row[errorColumn]
 	switch x := v.(type) {
 	case string:
 		return x != ""
@@ -769,7 +785,7 @@ func (ovsd *OvsDriver) Echo([]interface{}) {
 // ************************ Helper functions ********************
 func (ovsd *OvsDriver) findByCondition(table string, condition ovsdb.Condition, columns []string) (map[string]interface{}, error) {
 	selectOp := ovsdb.Operation{
-		Op:    "select",
+		Op:    opSelect,
 		Table: table,
 		Where: []ovsdb.Condition{condition},
 	}
@@ -803,10 +819,10 @@ func (ovsd *OvsDriver) findByCondition(table string, condition ovsdb.Condition, 
 // It returns true, only if there is a single row as result.
 func (ovsd *OvsDriver) isMirrorExistsByConditions(conditions []ovsdb.Condition) (bool, error) {
 	selectOp := []ovsdb.Operation{{
-		Op:      "select",
-		Table:   "Mirror",
+		Op:      opSelect,
+		Table:   mirrorTable,
 		Where:   conditions,
-		Columns: []string{"name"},
+		Columns: []string{nameColumn},
 	}}
 
 	transactionResult, err := ovsd.ovsdbTransact(selectOp)
@@ -835,7 +851,7 @@ func createInterfaceOperation(intfName string, ofportRequest uint, ovnPortName s
 	intfUUID := ovsdb.UUID{GoUUID: intfUUIDStr}
 
 	intf := make(map[string]interface{})
-	intf["name"] = intfName
+	intf[nameColumn] = intfName
 
 	// Configure interface type if not nil
 	if intfType != "" {
@@ -858,8 +874,8 @@ func createInterfaceOperation(intfName string, ofportRequest uint, ovnPortName s
 
 	// Add an entry in Interface table
 	intfOp := ovsdb.Operation{
-		Op:       "insert",
-		Table:    "Interface",
+		Op:       opInsert,
+		Table:    interfaceTable,
 		Row:      intf,
 		UUIDName: intfUUIDStr,
 	}
@@ -872,7 +888,7 @@ func createPortOperation(intfName, contNetnsPath, contIfaceName string, vlanTag 
 	portUUID := ovsdb.UUID{GoUUID: portUUIDStr}
 
 	port := make(map[string]interface{})
-	port["name"] = intfName
+	port[nameColumn] = intfName
 
 	port["vlan_mode"] = portType
 	var err error
@@ -892,9 +908,9 @@ func createPortOperation(intfName, contNetnsPath, contIfaceName string, vlanTag 
 
 	oMap, err := ovsdb.NewOvsMap(map[string]string{
 		"contPodUid": contPodUid,
-		"contNetns":  contNetnsPath,
-		"contIface":  contIfaceName,
-		"owner":      ovsPortOwner,
+		contNetnsKey: contNetnsPath,
+		contIfaceKey: contIfaceName,
+		ownerKey:     ovsPortOwner,
 	})
 	if err != nil {
 		return ovsdb.UUID{}, nil, err
@@ -903,8 +919,8 @@ func createPortOperation(intfName, contNetnsPath, contIfaceName string, vlanTag 
 
 	// Add an entry in Port table
 	portOp := ovsdb.Operation{
-		Op:       "insert",
-		Table:    "Port",
+		Op:       opInsert,
+		Table:    portTable,
 		Row:      port,
 		UUIDName: portUUIDStr,
 	}
@@ -916,10 +932,10 @@ func attachPortOperation(portUUID ovsdb.UUID, bridgeName string) *ovsdb.Operatio
 	// mutate the Ports column of the row in the Bridge table
 	mutateSet, _ := ovsdb.NewOvsSet(portUUID)
 	mutation := ovsdb.NewMutation("ports", ovsdb.MutateOperationInsert, mutateSet)
-	condition := ovsdb.NewCondition("name", ovsdb.ConditionEqual, bridgeName)
+	condition := ovsdb.NewCondition(nameColumn, ovsdb.ConditionEqual, bridgeName)
 	mutateOp := ovsdb.Operation{
-		Op:        "mutate",
-		Table:     "Bridge",
+		Op:        opMutate,
+		Table:     bridgeTable,
 		Mutations: []ovsdb.Mutation{*mutation},
 		Where:     []ovsdb.Condition{condition},
 	}
@@ -928,10 +944,10 @@ func attachPortOperation(portUUID ovsdb.UUID, bridgeName string) *ovsdb.Operatio
 }
 
 func deleteInterfaceOperation(intfName string) *ovsdb.Operation {
-	condition := ovsdb.NewCondition("name", ovsdb.ConditionEqual, intfName)
+	condition := ovsdb.NewCondition(nameColumn, ovsdb.ConditionEqual, intfName)
 	intfOp := ovsdb.Operation{
-		Op:    "delete",
-		Table: "Interface",
+		Op:    opDelete,
+		Table: interfaceTable,
 		Where: []ovsdb.Condition{condition},
 	}
 
@@ -939,10 +955,10 @@ func deleteInterfaceOperation(intfName string) *ovsdb.Operation {
 }
 
 func deletePortOperation(intfName string) *ovsdb.Operation {
-	condition := ovsdb.NewCondition("name", ovsdb.ConditionEqual, intfName)
+	condition := ovsdb.NewCondition(nameColumn, ovsdb.ConditionEqual, intfName)
 	portOp := ovsdb.Operation{
-		Op:    "delete",
-		Table: "Port",
+		Op:    opDelete,
+		Table: portTable,
 		Where: []ovsdb.Condition{condition},
 	}
 
@@ -953,10 +969,10 @@ func detachPortOperation(portUUID ovsdb.UUID, bridgeName string) *ovsdb.Operatio
 	// mutate the Ports column of the row in the Bridge table
 	mutateSet, _ := ovsdb.NewOvsSet(portUUID)
 	mutation := ovsdb.NewMutation("ports", ovsdb.MutateOperationDelete, mutateSet)
-	condition := ovsdb.NewCondition("name", ovsdb.ConditionEqual, bridgeName)
+	condition := ovsdb.NewCondition(nameColumn, ovsdb.ConditionEqual, bridgeName)
 	mutateOp := ovsdb.Operation{
-		Op:        "mutate",
-		Table:     "Bridge",
+		Op:        opMutate,
+		Table:     bridgeTable,
 		Mutations: []ovsdb.Mutation{*mutation},
 		Where:     []ovsdb.Condition{condition},
 	}
@@ -972,10 +988,10 @@ func createMirrorOperation(mirrorName string) (ovsdb.UUID, *ovsdb.Operation, err
 	mirrorUUID := ovsdb.UUID{GoUUID: mirrorUUIDStr}
 
 	mirror := make(map[string]interface{})
-	mirror["name"] = mirrorName
+	mirror[nameColumn] = mirrorName
 
 	oMap, err := ovsdb.NewOvsMap(map[string]string{
-		"owner": ovsPortOwner,
+		ownerKey: ovsPortOwner,
 	})
 	if err != nil {
 		return ovsdb.UUID{}, nil, err
@@ -984,8 +1000,8 @@ func createMirrorOperation(mirrorName string) (ovsdb.UUID, *ovsdb.Operation, err
 
 	// Add an entry in Port table
 	mirrorOp := ovsdb.Operation{
-		Op:       "insert",
-		Table:    "Mirror",
+		Op:       opInsert,
+		Table:    mirrorTable,
 		Row:      mirror,
 		UUIDName: mirrorUUIDStr,
 	}
@@ -1008,10 +1024,10 @@ func attachPortToMirrorProducerOperation(portUUID ovsdb.UUID, mirrorName string,
 		mutations = append(mutations, *mutationEgress)
 	}
 
-	condition := ovsdb.NewCondition("name", ovsdb.ConditionEqual, mirrorName)
+	condition := ovsdb.NewCondition(nameColumn, ovsdb.ConditionEqual, mirrorName)
 	mutateOp := ovsdb.Operation{
-		Op:        "mutate",
-		Table:     "Mirror",
+		Op:        opMutate,
+		Table:     mirrorTable,
 		Mutations: mutations,
 		Where:     []ovsdb.Condition{condition},
 	}
@@ -1024,10 +1040,10 @@ func attachPortToMirrorConsumerOperation(portUUID ovsdb.UUID, mirrorName string)
 	// output_port = Output port for selected packets
 	mutation := ovsdb.NewMutation("output_port", ovsdb.MutateOperationInsert, mutateSet)
 
-	condition := ovsdb.NewCondition("name", ovsdb.ConditionEqual, mirrorName)
+	condition := ovsdb.NewCondition(nameColumn, ovsdb.ConditionEqual, mirrorName)
 	mutateOp := ovsdb.Operation{
-		Op:        "mutate",
-		Table:     "Mirror",
+		Op:        opMutate,
+		Table:     mirrorTable,
 		Mutations: []ovsdb.Mutation{*mutation},
 		Where:     []ovsdb.Condition{condition},
 	}
@@ -1039,10 +1055,10 @@ func attachMirrorOperation(mirrorUUID ovsdb.UUID, bridgeName string) *ovsdb.Oper
 	// mutate the Mirrors column of the row in the Bridge table
 	mutateSet, _ := ovsdb.NewOvsSet(mirrorUUID)
 	mutation := ovsdb.NewMutation("mirrors", ovsdb.MutateOperationInsert, mutateSet)
-	condition := ovsdb.NewCondition("name", ovsdb.ConditionEqual, bridgeName)
+	condition := ovsdb.NewCondition(nameColumn, ovsdb.ConditionEqual, bridgeName)
 	mutateOp := ovsdb.Operation{
-		Op:        "mutate",
-		Table:     "Bridge",
+		Op:        opMutate,
+		Table:     bridgeTable,
 		Mutations: []ovsdb.Mutation{*mutation},
 		Where:     []ovsdb.Condition{condition},
 	}
@@ -1069,10 +1085,10 @@ func detachPortFromMirrorOperation(portUUID ovsdb.UUID, mirrorName string, mirro
 		log.Printf("skipping detatch mirror operation because mirrorType is unknown for mirror %s", mirrorName)
 	}
 
-	condition := ovsdb.NewCondition("name", ovsdb.ConditionEqual, mirrorName)
+	condition := ovsdb.NewCondition(nameColumn, ovsdb.ConditionEqual, mirrorName)
 	mutateOp := ovsdb.Operation{
-		Op:        "mutate",
-		Table:     "Mirror",
+		Op:        opMutate,
+		Table:     mirrorTable,
 		Mutations: mutations,
 		Where:     []ovsdb.Condition{condition},
 	}
@@ -1081,10 +1097,10 @@ func detachPortFromMirrorOperation(portUUID ovsdb.UUID, mirrorName string, mirro
 }
 
 func deleteMirrorOperation(mirrorName string) *ovsdb.Operation {
-	condition := ovsdb.NewCondition("name", ovsdb.ConditionEqual, mirrorName)
+	condition := ovsdb.NewCondition(nameColumn, ovsdb.ConditionEqual, mirrorName)
 	mirrorOp := ovsdb.Operation{
-		Op:    "delete",
-		Table: "Mirror",
+		Op:    opDelete,
+		Table: mirrorTable,
 		Where: []ovsdb.Condition{condition},
 	}
 
@@ -1095,10 +1111,10 @@ func detachMirrorFromBridgeOperation(mirrorUUID ovsdb.UUID, bridgeName string) *
 	// mutate the Ports column of the row in the Bridge table
 	mutateSet, _ := ovsdb.NewOvsSet(mirrorUUID)
 	mutation := ovsdb.NewMutation("mirrors", ovsdb.MutateOperationDelete, mutateSet)
-	condition := ovsdb.NewCondition("name", ovsdb.ConditionEqual, bridgeName)
+	condition := ovsdb.NewCondition(nameColumn, ovsdb.ConditionEqual, bridgeName)
 	mutateOp := ovsdb.Operation{
-		Op:        "mutate",
-		Table:     "Bridge",
+		Op:        opMutate,
+		Table:     bridgeTable,
 		Mutations: []ovsdb.Mutation{*mutation},
 		Where:     []ovsdb.Condition{condition},
 	}
@@ -1113,8 +1129,8 @@ func detachMirrorFromBridgeOperation(mirrorUUID ovsdb.UUID, bridgeName string) *
 // violations.
 func (ovsd *OvsBridgeDriver) findEmptyMirrors() ([]string, error) {
 	// Get the mirror UUIDs attached to this bridge.
-	bridgeCondition := ovsdb.NewCondition("name", ovsdb.ConditionEqual, ovsd.OvsBridgeName)
-	bridgeRow, err := ovsd.findByCondition("Bridge", bridgeCondition, []string{"mirrors"})
+	bridgeCondition := ovsdb.NewCondition(nameColumn, ovsdb.ConditionEqual, ovsd.OvsBridgeName)
+	bridgeRow, err := ovsd.findByCondition(bridgeTable, bridgeCondition, []string{"mirrors"})
 	if err != nil {
 		return nil, fmt.Errorf("failed to get bridge mirrors: %v", err)
 	}
@@ -1140,9 +1156,9 @@ func (ovsd *OvsBridgeDriver) findEmptyMirrors() ([]string, error) {
 	var names []string
 
 	selectOp := ovsdb.Operation{
-		Op:      "select",
-		Columns: []string{"_uuid", "name", "output_port", "select_src_port", "select_dst_port"},
-		Table:   "Mirror",
+		Op:      opSelect,
+		Columns: []string{uuidColumn, nameColumn, "output_port", "select_src_port", "select_dst_port"},
+		Table:   mirrorTable,
 	}
 	transactionResult, err := ovsd.ovsdbTransact([]ovsdb.Operation{selectOp})
 	if err != nil {
@@ -1157,7 +1173,7 @@ func (ovsd *OvsBridgeDriver) findEmptyMirrors() ([]string, error) {
 	}
 
 	for _, row := range operationResult.Rows {
-		mirrorUUID, ok := row["_uuid"].(ovsdb.UUID)
+		mirrorUUID, ok := row[uuidColumn].(ovsdb.UUID)
 		if !ok {
 			continue
 		}
@@ -1170,7 +1186,7 @@ func (ovsd *OvsBridgeDriver) findEmptyMirrors() ([]string, error) {
 			return nil, fmt.Errorf("cannot convert select_src_port to an array error: %v", err)
 		}
 		if isEmpty {
-			names = append(names, fmt.Sprintf("%v", row["name"]))
+			names = append(names, fmt.Sprintf("%v", row[nameColumn]))
 		}
 	}
 
