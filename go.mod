@@ -12,7 +12,7 @@ require (
 	github.com/k8snetworkplumbingwg/network-attachment-definition-client v1.7.7
 	github.com/k8snetworkplumbingwg/sriovnet v1.3.0
 	github.com/onsi/ginkgo/v2 v2.36.0
-	github.com/onsi/gomega v1.44.0
+	github.com/onsi/gomega v1.45.0
 	github.com/ovn-org/libovsdb v0.7.0
 	github.com/pkg/errors v0.9.1
 	github.com/vishvananda/netlink v1.3.2-0.20261002201547-1d1c62507e3c
