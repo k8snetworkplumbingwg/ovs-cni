@@ -421,8 +421,7 @@ vfio_attach() {
     || { case_result fail "IPAM ADD ran in userspace mode"; return; }
   # The PF netlink VF MAC equals the returned MAC (PF-assigned, no override).
   local vf_mac
-  vf_mac=$(ip -o link show dev "$UPLINK" vf 2 2>/dev/null | grep -oP 'link/ether \K[0-9a-f:]+' | head -1)
-  [[ -n $vf_mac ]] || vf_mac=$(ip -d link show dev "$UPLINK" | grep -A2 'vf 2' | grep -oP 'ether \K[0-9a-f:]+')
+  vf_mac=$(ip -d link show dev "$UPLINK" | grep -A2 'vf 2' | grep -oP 'ether \K[0-9a-f:]+')
   case_result pass "mac=$mac_res vf_mac=$vf_mac"
 
   case_start "vfio-check-cache"

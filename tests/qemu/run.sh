@@ -64,6 +64,14 @@ host_setup() {
   echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
   sudo udevadm control --reload-rules
   sudo udevadm trigger --name-match=kvm
+  sudo udevadm settle --timeout=30 || true
+  local i
+  for i in $(seq 1 15); do
+    [[ -r /dev/kvm && -w /dev/kvm ]] && break
+    # The udev worker applies the rule asynchronously; give it a moment.
+    sleep 2
+  done
+  ls -la /dev/kvm
   [[ -r /dev/kvm && -w /dev/kvm ]] || die "/dev/kvm is not accessible"
 
   log "Installing the virtualization stack"
@@ -244,9 +252,10 @@ dnf install -y openvswitch3.5 2>/dev/null || dnf install -y openvswitch
 systemctl enable --now openvswitch
 modprobe openvswitch || true
 ovs-vsctl --version
-# vDPA + VFIO module set and hugepages for the DPDK consumers.
-modprobe vdpa; modprobe vhost_vdpa; modprobe vhost_iotlb; modprobe vringh
-modprobe vfio; modprobe vfio_iommu_type1; modprobe vfio-pci
+# vDPA + VFIO module set and hugepages for the DPDK consumers. Missing
+# modules hard-fail later where the fixture that needs them is attested.
+modprobe vdpa || true; modprobe vhost_vdpa || true; modprobe vhost_iotlb || true; modprobe vringh || true
+modprobe vfio || true; modprobe vfio_iommu_type1 || true; modprobe vfio-pci || true
 mkdir -p /var/huge
 mount | grep -q /var/huge || mount -t hugetlbfs nodev /var/huge
 echo "vm.nr_hugepages = 512" > /etc/sysctl.d/99-ovsci-hugepages.conf
