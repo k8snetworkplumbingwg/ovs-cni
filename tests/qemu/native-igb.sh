@@ -54,6 +54,10 @@ done
 [[ -n $vfnet ]] || fail_case "VF netdev did not appear (igbvf not bound)"
 VF_MAC=$(cat "/sys/class/net/$vfnet/address")
 # Unbind the kernel VF driver and bind vfio-pci on a viable IOMMU group.
+# The modules guest_prepare loads do not survive the IOMMU-args reboot,
+# so this phase must load the vfio stack itself.
+modprobe vfio || true; modprobe vfio_iommu_type1 || true; modprobe vfio-pci || true
+[[ -d /sys/bus/pci/drivers/vfio-pci ]] || fail_case "vfio-pci driver is not registered"
 printf '%s\n' "$VF_BDF" > "$VF/driver/unbind" 2>/dev/null || true
 modprobe -r igbvf 2>/dev/null || true
 printf '%s\n' vfio-pci > "$VF/driver_override"

@@ -273,10 +273,12 @@ mkdir -p /var/huge
 mount | grep -q /var/huge || mount -t hugetlbfs nodev /var/huge
 echo "vm.nr_hugepages = 512" > /etc/sysctl.d/99-ovsci-hugepages.conf
 sysctl -p /etc/sysctl.d/99-ovsci-hugepages.conf
-# Keep NetworkManager away from the dedicated PF and sidecar.
+# Keep NetworkManager away from the dedicated PF, sidecar and VF netdevs
+# (VFs number sequentially after eth0-eth2; NM activating one would hold
+# the netdev and drag the wire bridge into DHCP noise).
 cat > /etc/NetworkManager/conf.d/90-ovsci.conf <<NM
 [device-ovsci-pf]
-match-device=interface-name:eth1,interface-name:eth2,interface-name:msnic*
+match-device=interface-name:eth1,interface-name:eth2,interface-name:eth3,interface-name:eth4,interface-name:eth5,interface-name:eth6,interface-name:eth7,interface-name:eth8,interface-name:eth9,interface-name:msnic*
 managed=0
 NM
 systemctl is-active --quiet NetworkManager && nmcli general reload conf || true
