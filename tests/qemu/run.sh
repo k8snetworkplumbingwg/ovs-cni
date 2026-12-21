@@ -202,7 +202,7 @@ vm_create() {
     curl -sfL "$CENTOS_IMAGE_URL" -o "$STAGE/centos9.qcow2"
     [[ $(sha256sum "$STAGE/centos9.qcow2" | cut -d' ' -f1) == "$CENTOS_IMAGE_SHA256" ]] \
       || die "CentOS image digest mismatch"
-    sudo -n kcli create image -p "$STAGE/centos9.qcow2" centos9stream
+    sudo -n kcli download image -P "url=file://$STAGE/centos9.qcow2" centos9stream
   fi
 
   log "Writing the kcli plan"
