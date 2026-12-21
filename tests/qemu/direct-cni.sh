@@ -655,7 +655,7 @@ EOF
   wait "$TPMD_PID" 2>/dev/null || true
   cp /tmp/vdpa-testpmd.out "$OVSCI_LOGS/vdpa-testpmd-final.out"
   local rx_q0
-  rx_q0=$(grep -oE 'rx_q0_(good_)?packets: [0-9]+' "$OVSCI_LOGS/vdpa-testpmd-final.out" | tail -1 | grep -oE '[0-9]+') || true
+  rx_q0=$(grep -oE 'rx_q0_(good_)?packets: [0-9]+' "$OVSCI_LOGS/vdpa-testpmd-final.out" | tail -1 | grep -oE '[0-9]+$') || true
   [[ -n $rx_q0 && $rx_q0 -gt 0 ]] \
     || { case_result fail "testpmd reports no completed RX descriptors (rx_q0_packets)"; return; }
   cni_call DEL "$id-vdpa" "" net1 /tmp/conf-vdpat.json || true

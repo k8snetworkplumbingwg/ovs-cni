@@ -380,7 +380,7 @@ EOF
   kubectl -n "$POD_NS" exec vdpa-pod -- cat /tmp/tpmd.log \
     > "$OVSCI_LOGS/k8s-vdpa-tpmd.log" 2>/dev/null || true
   local rx_q0
-  rx_q0=$(grep -oE 'rx_q0_(good_)?packets: [0-9]+' "$OVSCI_LOGS/k8s-vdpa-tpmd.log" | tail -1 | grep -oE '[0-9]+') || true
+  rx_q0=$(grep -oE 'rx_q0_(good_)?packets: [0-9]+' "$OVSCI_LOGS/k8s-vdpa-tpmd.log" | tail -1 | grep -oE '[0-9]+$') || true
   [[ -n $rx_q0 && $rx_q0 -gt 0 ]] \
     || { case_result fail "testpmd reports no completed RX descriptors (rx_q0_packets)"; return; }
   pod_delete vdpa-pod
