@@ -204,9 +204,11 @@ machine: q35
 engine: crio
 sdn: flannel
 autolabeller: false
-# Adds the QEMU intel-iommu device (with intremap and split ioapic) that the
-# emulated igb needs for viable per-device guest IOMMU groups; the per-NIC
-# iommu element alone is a no-op on x86.
+# Adds the QEMU intel-iommu device (with intremap, caching-mode and split
+# ioapic). QEMU's intel-iommu translates every emulated PCI device on the
+# bus, which is what gives the igb PF/VFs viable per-device guest IOMMU
+# groups; a net-level vfio flag would add a second, bare iommu device that
+# QEMU rejects ("does not support multiple vIOMMUs for x86 yet").
 iommu: true
 vmrules:
   - $VM:
@@ -217,7 +219,6 @@ vmrules:
         - name: ${CLUSTER_NAME}-mgmt
         - name: ${CLUSTER_NAME}-wire
           type: igb
-          vfio: true
           noconf: true
         - name: ${CLUSTER_NAME}-wire
           type: virtio
