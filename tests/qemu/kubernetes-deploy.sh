@@ -23,7 +23,8 @@ log() { echo ":: $*"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 log "Fetching guest device facts"
-sudo -n kcli ssh "$VM" cat /opt/ovsci/device-facts.json > /tmp/ovsci-facts.json
+printf '%s\n' 'cat /opt/ovsci/device-facts.json' | sudo -n kcli ssh "$VM" "sudo bash -s" \
+  > /tmp/ovsci-facts.json || die "cannot read device facts"
 jq -e '.vfs | length' /tmp/ovsci-facts.json >/dev/null || die "device facts missing"
 log "Deploying pinned Multus v4.3.2 (thick)"
 kubectl apply -f /tmp/ovsci-stage/multus-thick.yml > /dev/null
@@ -77,5 +78,6 @@ for i in $(seq 1 60); do
 done
 
 log "Pre-pulling the test pod image"
-sudo -n kcli ssh "$VM" 'sudo crictl pull registry.access.redhat.com/ubi9/ubi >/dev/null 2>&1 || echo pull-failed' || true
+printf '%s\n' 'crictl pull registry.access.redhat.com/ubi9/ubi >/dev/null 2>&1 || echo pull-failed' \
+  | sudo -n kcli ssh "$VM" "sudo bash -s" || true
 log "Kubernetes provisioning complete"

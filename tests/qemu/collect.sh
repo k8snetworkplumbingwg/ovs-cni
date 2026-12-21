@@ -31,7 +31,8 @@ df -h / > "$ART/runner/disk.txt" || true
 
 log "guest-side state"
 run_guest_collect() {
-  sudo -n kcli ssh "$VM" bash -s <<'EOF'
+  # The guest commands must run as root (kcli logs in as cloud-user).
+  sudo -n kcli ssh "$VM" "sudo bash -s" <<'EOF'
 set +e
 D=/tmp/ovsci-collect
 mkdir -p $D

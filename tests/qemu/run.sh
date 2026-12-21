@@ -45,7 +45,17 @@ export OVSCI_ARTIFACTS
 log() { echo ":: $*"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
 mode_enabled() { [[ ",$MODES," == *",$1,"* ]]; }
-gssh() { sudo -n kcli ssh "$VM" "$@"; }
+# kcli logs into centos9stream as the unprivileged cloud-user, so every guest
+# command runs through a passwordless sudo. Both forms pipe the script to a
+# remote root bash: heredoc on stdin, or the single command string on stdin.
+# kcli double-quotes the remote command, so never embed guest commands in it.
+gssh() {
+  if [[ $# -eq 0 ]]; then
+    sudo -n kcli ssh "$VM" "sudo bash -s"
+  else
+    printf '%s\n' "$*" | sudo -n kcli ssh "$VM" "sudo bash -s"
+  fi
+}
 
 requires_modes() {
   mode_enabled veth || mode_enabled kernel-vf || mode_enabled vfio || mode_enabled vdpa
