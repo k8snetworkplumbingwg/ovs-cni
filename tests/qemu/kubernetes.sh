@@ -150,7 +150,7 @@ EOF
   case_start "k8s-veth-teardown-and-lease-release"
   pod_delete veth-a
   sleep 3
-  [[ -z $(ovs --if-exists port-to-br "$port_a" 2>/dev/null || true) ]] \
+  [[ -z $(ovs port-to-br "$port_a" 2>/dev/null || true) ]] \
     || { case_result fail "port survived pod deletion"; return; }
   pod_delete veth-b
   case_result pass
@@ -231,7 +231,7 @@ EOF
   done
   [[ -n $(find "/sys/bus/pci/devices/$dev_id/net" -mindepth 1 -maxdepth 1 2>/dev/null) ]] \
     || { case_result fail "VF did not return to the host netns"; return; }
-  [[ -z $(ovs --if-exists port-to-br "$rep" 2>/dev/null || true) ]] \
+  [[ -z $(ovs port-to-br "$rep" 2>/dev/null || true) ]] \
     || { case_result fail "rep survived pod deletion"; return; }
   # Reallocation: a new pod gets a VF again through the same pool.
   test_pod vf-pod2 ovsci-vf ovsci.io/vf-kernel
@@ -388,7 +388,7 @@ EOF
   pod_delete vdpa-pod
   pod_delete vdpa-peer
   sleep 3
-  [[ -z $(ovs --if-exists port-to-br "$rep" 2>/dev/null || true) ]] \
+  [[ -z $(ovs port-to-br "$rep" 2>/dev/null || true) ]] \
     || { case_result fail "vdpa rep survived pod deletion"; return; }
   [[ -d /sys/bus/vdpa/devices/$VDPA_BDF && -c $VDPA_CHARDEV ]] \
     || { case_result fail "vdpa device vanished after pod teardown"; return; }
@@ -461,7 +461,7 @@ EOF
   case_start "k8s-vfio-teardown"
   pod_delete vfio-pod
   sleep 3
-  [[ -z $(ovs --if-exists port-to-br "$vfio_rep" 2>/dev/null || true) ]] \
+  [[ -z $(ovs port-to-br "$vfio_rep" 2>/dev/null || true) ]] \
     || { case_result fail "vfio rep survived pod deletion"; return; }
   [[ $(basename "$(readlink -f "/sys/bus/pci/devices/$vfio_bdf/driver")") == vfio-pci ]] \
     || { case_result fail "vfio binding lost"; return; }

@@ -87,7 +87,7 @@ veth_basic() {
   cni_call DEL "$id-a" "/run/netns/$netnsA" net1 /tmp/conf-a.json
   [[ $CNI_RC -eq 0 ]] || { case_result fail "DEL rc=$CNI_RC"; return; }
   sleep 1
-  [[ -z $(ovs --if-exists port-to-br "$host_a" 2>/dev/null || true) ]] \
+  [[ -z $(ovs port-to-br "$host_a" 2>/dev/null || true) ]] \
     || { case_result fail "port $host_a still on bridge"; return; }
   ip -n "$netnsA" link show net1 >/dev/null 2>&1 && { case_result fail "net1 still in netns"; return; }
   case_result pass
@@ -310,7 +310,7 @@ kernel_vf_basic() {
   [[ -e /sys/class/net/$vf0_net ]] || { case_result fail "VF $vf0_net did not return to host ns"; return; }
   [[ $(basename "$(readlink -f "/sys/bus/pci/devices/$vf0_pci/driver")") == mock_smartnic_vf ]] \
     || { case_result fail "VF driver changed"; return; }
-  [[ -z $(ovs --if-exists port-to-br "$vf0_rep" 2>/dev/null || true) ]] \
+  [[ -z $(ovs port-to-br "$vf0_rep" 2>/dev/null || true) ]] \
     || { case_result fail "rep still attached"; return; }
   case_result pass
 
@@ -446,7 +446,7 @@ vfio_attach() {
   sleep 1
   [[ $(basename "$(readlink -f "/sys/bus/pci/devices/$VFIO_BDF/driver")") == vfio-pci ]] \
     || { case_result fail "vfio binding did not survive DEL"; return; }
-  [[ -z $(ovs --if-exists port-to-br "$VFIO_REP" 2>/dev/null || true) ]] \
+  [[ -z $(ovs port-to-br "$VFIO_REP" 2>/dev/null || true) ]] \
     || { case_result fail "rep still on bridge after DEL"; return; }
   case_result pass
 
@@ -523,7 +523,7 @@ EOF
   cni_call DEL "$id" "/run/netns/$netns" net1 /tmp/conf-vdpa.json
   [[ $CNI_RC -eq 0 ]] || { case_result fail "DEL rc=$CNI_RC"; return; }
   sleep 1
-  [[ -z $(ovs --if-exists port-to-br "$rep" 2>/dev/null || true) ]] \
+  [[ -z $(ovs port-to-br "$rep" 2>/dev/null || true) ]] \
     || { case_result fail "port still on bridge"; return; }
   # The vDPA device, chardev and binding survive the CNI DEL.
   [[ -d /sys/bus/vdpa/devices/$VDPA_BDF && -c $VDPA_CHARDEV ]] \

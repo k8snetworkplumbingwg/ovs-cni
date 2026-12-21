@@ -162,7 +162,7 @@ make_check_stdin() {
 ovs() { timeout 10 ovs-vsctl --timeout=5 "$@"; }
 
 ovs_port_on_bridge() {
-  [[ $(ovs --if-exists port-to-br "$1" 2>/dev/null) == "$2" ]]
+  [[ $(ovs port-to-br "$1" 2>/dev/null) == "$2" ]]
 }
 
 # Wait for a port to exist on the bridge, have a valid ofport and no Interface.error.
