@@ -90,7 +90,7 @@ host_setup() {
   sudo virsh pool-autostart default >/dev/null 2>&1 || true
   sudo mkdir -p /root/.ssh
   sudo ssh-keygen -t rsa -b 2048 -f /root/.ssh/id_rsa -N "" >/dev/null 2>&1 || true
-  sudo chmod -p 700 /root/.ssh
+  sudo chmod 700 /root/.ssh
   sudo chmod 600 /root/.ssh/id_rsa
   kcli version
   sudo -n kcli list host >/dev/null || die "kcli cannot reach libvirt"
