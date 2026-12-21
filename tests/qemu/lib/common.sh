@@ -194,7 +194,9 @@ ovs_drop_rule() {
 
 ovs_del_drop_rule() {
   local bridge=$1 dl_udp_port=$2
-  timeout 10 ovs-ofctl --if-exists del-flows "$bridge" "udp,tp_dst=$dl_udp_port"
+  # del-flows with a flow spec is already idempotent; ovs-ofctl has no
+  # --if-exists option (that is an ovs-vsctl modifier).
+  timeout 10 ovs-ofctl del-flows "$bridge" "udp,tp_dst=$dl_udp_port"
 }
 
 # --------------------------------------------------------------- traffic ----
