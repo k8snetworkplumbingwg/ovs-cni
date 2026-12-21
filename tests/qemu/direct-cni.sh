@@ -394,7 +394,7 @@ vfio_attach() {
   printf '%s\n' vfio-pci > "/sys/bus/pci/devices/$VFIO_BDF/driver_override"
   printf '%s\n' "$VFIO_BDF" > /sys/bus/pci/drivers/vfio-pci/bind || { case_result fail "vfio bind failed"; return; }
   local group
-  group=$(basename "$(readlink -f "$(find /sys/kernel/iommu_groups -name "$VFIO_BDF" -printf '%h' | head -1)")")
+  group=$(basename "$(readlink "/sys/bus/pci/devices/$VFIO_BDF/iommu_group")")
   [[ -n $group && -c /dev/vfio/$group ]] || { case_result fail "no usable vfio group"; return; }
   # Representor and PF VF metadata survive the rebind.
   [[ -e /sys/class/net/$VFIO_REP ]] || { case_result fail "representor vanished after unbind"; return; }

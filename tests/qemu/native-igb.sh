@@ -62,7 +62,7 @@ printf '%s\n' "$VF_BDF" > "$VF/driver/unbind" 2>/dev/null || true
 modprobe -r igbvf 2>/dev/null || true
 printf '%s\n' vfio-pci > "$VF/driver_override"
 printf '%s\n' "$VF_BDF" > /sys/bus/pci/drivers/vfio-pci/bind || fail_case "vfio-pci bind failed"
-GROUP=$(basename "$(readlink -f "$(find /sys/kernel/iommu_groups -name "$VF_BDF" -printf '%h' | head -1)")")
+GROUP=$(basename "$(readlink "/sys/bus/pci/devices/$VF_BDF/iommu_group")")
 [[ -n $GROUP ]] || fail_case "no viable IOMMU group for $VF_BDF"
 [[ -c /dev/vfio/$GROUP ]] || fail_case "/dev/vfio/$GROUP missing"
 # Other devices in the group would make the group unusable.

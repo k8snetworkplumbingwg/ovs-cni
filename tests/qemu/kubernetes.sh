@@ -444,7 +444,7 @@ EOF
   [[ -n $vfio_bdf ]] || { case_result fail "delegate config has no deviceID"; return; }
   vfio_rep=$(jq -r --arg bdf "$vfio_bdf" '.vfs[] | select(.pci==$bdf) | .rep' "$OVSCI_FACTS")
   wait_port "$vfio_rep" || { case_result fail "vfio rep not on bridge"; return; }
-  group=$(basename "$(readlink -f "$(find /sys/kernel/iommu_groups -name "$vfio_bdf" -printf '%h' | head -1)")")
+  group=$(basename "$(readlink "/sys/bus/pci/devices/$vfio_bdf/iommu_group")")
   # Both legacy DeviceSpec nodes reached the pod through kubelet only.
   kubectl -n "$POD_NS" exec vfio-pod -- ls -la /dev/vfio/vfio /dev/vfio/"$group" >/dev/null 2>&1 \
     || { case_result fail "vfio device nodes not delivered"; return; }
