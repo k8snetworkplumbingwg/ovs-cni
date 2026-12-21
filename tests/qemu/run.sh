@@ -204,6 +204,10 @@ machine: q35
 engine: crio
 sdn: flannel
 autolabeller: false
+# Adds the QEMU intel-iommu device (with intremap and split ioapic) that the
+# emulated igb needs for viable per-device guest IOMMU groups; the per-NIC
+# iommu element alone is a no-op on x86.
+iommu: true
 vmrules:
   - $VM:
       # kcli vmrules REPLACE the per-VM nets from the cluster plan, so the
