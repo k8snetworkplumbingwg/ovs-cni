@@ -4,7 +4,8 @@
 # device plugin ConfigMap from the real guest device facts, and waits for the
 # exact allocatable resources. Runs on the GitHub runner with the kcli
 # kubeconfig. Production components are untouched: pinned images, vendored
-# manifests and fixture-only overlays.
+# manifests and fixture-only overlays. Only pools for the selected modes are
+# rendered; the vfio pool requires the vfio lane's earlier rebind to have run.
 set -Eeuo pipefail
 cd "$(dirname "$0")/../.."
 ROOT=$PWD
@@ -14,20 +15,16 @@ VM="${CLUSTER_NAME}-ctlplane-0"
 NODE="$VM.${CLUSTER_NAME}.lab"
 KUBECONFIG=${KUBECONFIG:-/tmp/ovsci-stage/kubeconfig}
 export KUBECONFIG
+: "${MODES:=veth,kernel-vf,vfio,vdpa}"
+
+mode_on() { [[ ",$MODES," == *",$1,"* ]]; }
 
 log() { echo ":: $*"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 log "Fetching guest device facts"
 sudo -n kcli ssh "$VM" cat /opt/ovsci/device-facts.json > /tmp/ovsci-facts.json
-jq -e .vf /tmp/ovsci-facts.json >/dev/null || die "device facts missing"
-VF_KERNEL=$(jq -r '[.vfs[] | select(.role=="kernel") | .pci] | join(",")' /tmp/ovsci-facts.json)
-VF_VFIO=$(jq -r '[.vfs[] | select(.role=="vfio") | .pci] | join(",")' /tmp/ovsci-facts.json)
-VF_VDPA=$(jq -r '[.vfs[] | select(.role=="vdpa") | .pci] | join(",")' /tmp/ovsci-facts.json)
-VDPA_CHARDEV=$(jq -r .vdpa.chardev /tmp/ovsci-facts.json)
-[[ -n $VF_KERNEL && -n $VF_VFIO && -n $VF_VDPA ]] || die "missing VF roles"
-log "kernel=[$VF_KERNEL] vfio=[$VF_VFIO] vdpa=[$VF_VDPA] $VDPA_CHARDEV"
-
+jq -e '.vfs | length' /tmp/ovsci-facts.json >/dev/null || die "device facts missing"
 log "Deploying pinned Multus v4.3.2 (thick)"
 kubectl apply -f /tmp/ovsci-stage/multus-thick.yml > /dev/null
 kubectl -n kube-system rollout status daemonset/kube-multus-ds --timeout=420s \
@@ -35,24 +32,23 @@ kubectl -n kube-system rollout status daemonset/kube-multus-ds --timeout=420s \
 MULTUS_IMAGE=$(kubectl -n kube-system get ds kube-multus-ds -o jsonpath='{.spec.template.spec.containers[0].image}')
 echo "multus image: $MULTUS_IMAGE"
 
-log "Rendering the device plugin ConfigMap"
-readarray -t kern_bdfs < <(tr ',' '\n' <<<"$VF_KERNEL")
-readarray -t vfio_bdfs < <(tr ',' '\n' <<<"$VF_VFIO")
-readarray -t vdpa_bdfs < <(tr ',' '\n' <<<"$VF_VDPA")
-jq -n \
-  --argjson kern "$(printf '%s\n' "${kern_bdfs[@]}" | jq -R . | jq -s .)" \
-  --argjson vfio "$(printf '%s\n' "${vfio_bdfs[@]}" | jq -R . | jq -s .)" \
-  --argjson vdpa "$(printf '%s\n' "${vdpa_bdfs[@]}" | jq -R . | jq -s .)" \
-  '{
-    resourceList: [
-      {resourceName: "vf-kernel", deviceType: "netDevice",
-       selectors: {vendors: ["8086"], devices: ["10ca"], drivers: ["mock_smartnic_vf"], pciAddresses: $kern}},
-      {resourceName: "vf-vfio", deviceType: "netDevice",
-       selectors: {vendors: ["8086"], devices: ["10ca"], drivers: ["vfio-pci"], pciAddresses: $vfio}},
-      {resourceName: "vf-vdpa", deviceType: "netDevice", vdpaType: "vhost",
-       selectors: {vendors: ["8086"], devices: ["10ca"], drivers: ["mock_smartnic_vf"], pciAddresses: $vdpa}}
-    ]
-  }' > /tmp/sriovdp-config.json
+# One resource pool per selected mode, rendered from the live facts. In the
+# stock v3.11.0 config schema vdpaType is a selector field.
+pools="[]"
+mode_on kernel-vf && pools=$(jq -cn --argjson p "$pools" --argjson kern "$(jq -c '[.vfs[] | select(.role=="kernel") | .pci]' /tmp/ovsci-facts.json)" \
+  '$p + [{resourceName: "vf-kernel", deviceType: "netDevice", selectors: {vendors: ["8086"], devices: ["10ca"], drivers: ["mock_smartnic_vf"], pciAddresses: $kern}}]')
+mode_on vfio && pools=$(jq -cn --argjson p "$pools" --argjson vfio "$(jq -c '[.vfs[] | select(.role=="vfio") | .pci]' /tmp/ovsci-facts.json)" \
+  '$p + [{resourceName: "vf-vfio", deviceType: "netDevice", selectors: {vendors: ["8086"], devices: ["10ca"], drivers: ["vfio-pci"], pciAddresses: $vfio}}]')
+mode_on vdpa && pools=$(jq -cn --argjson p "$pools" --argjson vdpa "$(jq -c '[.vfs[] | select(.role=="vdpa") | .pci]' /tmp/ovsci-facts.json)" \
+  '$p + [{resourceName: "vf-vdpa", deviceType: "netDevice", selectors: {vendors: ["8086"], devices: ["10ca"], drivers: ["mock_smartnic_vf"], pciAddresses: $vdpa, vdpaType: "vhost"}}]')
+
+if [[ $(jq 'length' <<<"$pools") == 0 ]]; then
+  log "No device pools required for MODES=$MODES; skipping the device plugin"
+  exit 0
+fi
+jq -n --argjson pools "$pools" '{resourceList: $pools}' > /tmp/sriovdp-config.json
+log "Rendered $(jq -c '.resourceList | map(.resourceName)' /tmp/sriovdp-config.json) pools"
+
 kubectl -n kube-system create configmap sriovdp-config \
   --from-file=config.json=/tmp/sriovdp-config.json --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n kube-system delete pod -l app=sriovdp --ignore-not-found=true || true
@@ -61,11 +57,19 @@ kubectl -n kube-system rollout status daemonset/kube-sriov-device-plugin --timeo
   || die "device plugin rollout failed"
 
 log "Waiting for the exact allocatable resources"
+declare -A want=()
+mode_on kernel-vf && want[vf-kernel]=$(jq -r '[.vfs[] | select(.role=="kernel")] | length' /tmp/ovsci-facts.json)
+mode_on vfio && want[vf-vfio]=$(jq -r '[.vfs[] | select(.role=="vfio")] | length' /tmp/ovsci-facts.json)
+mode_on vdpa && want[vf-vdpa]=$(jq -r '[.vfs[] | select(.role=="vdpa")] | length' /tmp/ovsci-facts.json)
 for i in $(seq 1 60); do
-  out=$(kubectl get node "$NODE" -o json | jq -r '.status.allocatable | "k=\(.["ovsci.io/vf-kernel"] // "0") f=\(.["ovsci.io/vf-vfio"] // "0") v=\(.["ovsci.io/vf-vdpa"] // "0")"')
+  out=$(kubectl get node "$NODE" -o json | jq -r '.status.allocatable["ovsci.io/vf-kernel"] // "0", .status.allocatable["ovsci.io/vf-vfio"] // "0", .status.allocatable["ovsci.io/vf-vdpa"] // "0"')
   read -r k f v <<<"$out"
-  if [[ ${k:-0} == "${#kern_bdfs[@]}" && ${f:-0} == "${#vfio_bdfs[@]}" && ${v:-0} == "${#vdpa_bdfs[@]}" ]]; then
-    log "allocatable: $out"
+  ok=true
+  [[ ${want[vf-kernel]:-x} == x || ${want[vf-kernel]} == "$k" ]] || ok=false
+  [[ ${want[vf-vfio]:-x} == x || ${want[vf-vfio]} == "$f" ]] || ok=false
+  [[ ${want[vf-vdpa]:-x} == x || ${want[vf-vdpa]} == "$v" ]] || ok=false
+  if $ok; then
+    log "allocatable: $out (wanted: $(printf '%s=%s ' "${!want[@]}" "${want[@]}"))"
     break
   fi
   sleep 5

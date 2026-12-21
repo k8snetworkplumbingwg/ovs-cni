@@ -123,7 +123,7 @@ veth_variants() {
   [[ -n $(ovs_wait_port_healthy "$host" "$br") ]] || { case_result fail "port unhealthy"; return; }
   [[ $(ovs get interface "$host" ofport) == 1234 ]] || { case_result fail "ofport_request not honored"; return; }
   [[ $(ovs get port "$host" tag) == 100 ]] || { case_result fail "VLAN tag not set"; return; }
-  [[ $(ovs get interface "$host" type) == '"system"' ]] || { case_result fail "interface_type not system"; return; }
+  [[ $(ovs get interface "$host" type) == system ]] || { case_result fail "interface_type not system"; return; }
   [[ $(cat "/sys/class/net/$host/mtu") == 1450 ]] || { case_result fail "MTU not applied"; return; }
   [[ $(ip -n "$netns" link show net1 | grep -o 'mtu [0-9]*' | head -1) == "mtu 1450" ]] \
     || { case_result fail "container MTU not applied"; return; }
@@ -208,8 +208,8 @@ veth_mirror() {
   OVSCI_CALL_BIN="$OVSCI_ROOT/bin/ovs-mirror-producer" \
     cni_call ADD "$id-a" "/run/netns/$netnsA" net1 /tmp/conf-mir-prod.json
   [[ $CNI_RC -eq 0 ]] || { case_result fail "mirror-producer ADD rc=$CNI_RC: $(tail -1 "$OVSCI_LOGS"/cni-$id-a-ADD.err)"; return; }
-  [[ -n $(ovs --if-exists list Mirrors | grep -c ovsci-mir || true) ]] || true
-  ovs list Mirrors | grep -q ovsci-mir || { case_result fail "mirror ovsci-mir not in OVSDB"; return; }
+  ovs list Mirror | tee "$OVSCI_LOGS/mirrors-producer.txt" >/dev/null
+  grep -q ovsci-mir "$OVSCI_LOGS/mirrors-producer.txt" || { case_result fail "mirror ovsci-mir not in OVSDB"; return; }
   case_result pass
 
   case_start "veth-mirror-consumer"
@@ -221,18 +221,19 @@ veth_mirror() {
   OVSCI_CALL_BIN="$OVSCI_ROOT/bin/ovs-mirror-consumer" \
     cni_call ADD "$id-b" "/run/netns/$netnsB" net1 /tmp/conf-mir-cons.json
   [[ $CNI_RC -eq 0 ]] || { case_result fail "mirror-consumer ADD rc=$CNI_RC: $(tail -1 "$OVSCI_LOGS"/cni-$id-b-ADD.err)"; return; }
-  ovs list Mirrors | tee "$OVSCI_LOGS/mirrors.txt" >/dev/null
-  grep -q output_port "$OVSCI_LOGS/mirrors.txt" || { case_result fail "mirror has no output_port"; return; }
+  ovs list Mirror | tee "$OVSCI_LOGS/mirrors.txt" >/dev/null
+  [[ $(ovs --if-exists get Mirror ovsci-mir output_port 2>/dev/null) != '[]' ]] \
+    || { case_result fail "mirror has no output_port"; return; }
   case_result pass
 
   case_start "veth-mirrored-payload"
   # A->C exchange carries the nonce; B (the mirror sink) must observe copies.
   ip netns exec "$netnsB" timeout 12 tcpdump -ni net1 --immediate-mode -c 25 \
-    "udp and dst port $((port + 1))" -vv > "$OVSCI_LOGS/mirror-tcpdump.txt" 2>&1 &
+    "udp and dst port $port" -vv > "$OVSCI_LOGS/mirror-tcpdump.txt" 2>&1 &
   local sniffer=$!
   sleep 1
   traffic_exchange "$netnsA" net1 "$ipA" "$netnsC" net1 "$ipC" "$port" 25 \
-    || { case_result fail "producer exchange failed"; return; }
+    || { kill "$sniffer" 2>/dev/null || true; wait "$sniffer" 2>/dev/null || true; case_result fail "producer exchange failed"; return; }
   wait "$sniffer" || true
   local seen
   seen=$(grep -cE "UDP, length" "$OVSCI_LOGS/mirror-tcpdump.txt" || true)
@@ -245,8 +246,8 @@ veth_mirror() {
   OVSCI_CALL_BIN="$OVSCI_ROOT/bin/ovs-mirror-producer" \
     cni_call DEL "$id-a" "/run/netns/$netnsA" net1 /tmp/conf-mir-prod.json || true
   sleep 1
-  [[ -z $(ovs --if-exists list Mirrors 2>/dev/null | grep ovsci-mir || true) ]] \
-    || case_result fail "mirror survived producer DEL"
+  [[ -z $(ovs --if-exists list Mirror 2>/dev/null | grep ovsci-mir || true) ]] \
+    || { case_result fail "mirror survived producer DEL"; return; }
   cni_call DEL "$id-a" "" net1 /tmp/conf-mir-a.json || true
   cni_call DEL "$id-b" "" net1 /tmp/conf-mir-b.json || true
   cni_call DEL "$id-c" "" net1 /tmp/conf-mir-c.json || true
@@ -409,7 +410,7 @@ vfio_attach() {
   case_start "vfio-add-userspace"
   cni_call ADD "$id" "/run/netns/$netns" net1 /tmp/conf-vfio.json
   [[ $CNI_RC -eq 0 ]] || { case_result fail "ADD rc=$CNI_RC"; return; }
-  local mac_res
+  local mac_res vfio_idx vf_mac_netlink
   mac_res=$(jq -r '.interfaces[1].mac // empty' "$CNI_STDOUT")
   [[ -n $mac_res ]] || { case_result fail "no logical interface MAC in result"; return; }
   [[ -n $(ovs_wait_port_healthy "$VFIO_REP" "$br") ]] || { case_result fail "rep not on bridge"; return; }
@@ -420,9 +421,12 @@ vfio_attach() {
   [[ $(grep -c "^ADD" /var/run/ovsci-cni-calls/counting-ipam.log) -eq 0 ]] \
     || { case_result fail "IPAM ADD ran in userspace mode"; return; }
   # The PF netlink VF MAC equals the returned MAC (PF-assigned, no override).
-  local vf_mac
-  vf_mac=$(ip -d link show dev "$UPLINK" | grep -A2 'vf 2' | grep -oP 'ether \K[0-9a-f:]+')
-  case_result pass "mac=$mac_res vf_mac=$vf_mac"
+  vfio_idx=$(jq -r --arg bdf "$VFIO_BDF" '.vfs[] | select(.pci==$bdf) | .vf' "$OVSCI_FACTS")
+  vf_mac_netlink=$(vf_mac "$UPLINK" "$vfio_idx")
+  [[ -n $vf_mac_netlink ]] || { case_result fail "no netlink VF info for VF $vfio_idx"; return; }
+  [[ $mac_res == "$vf_mac_netlink" ]] \
+    || { case_result fail "returned MAC $mac_res != PF VF MAC $vf_mac_netlink"; return; }
+  case_result pass "mac=$mac_res vf_mac=$vf_mac_netlink"
 
   case_start "vfio-check-cache"
   make_check_stdin /tmp/conf-vfio.json "$OVSCI_LOGS/cni-$id-ADD.out" /tmp/conf-vfio-check.json
@@ -430,10 +434,10 @@ vfio_attach() {
   [[ $CNI_RC -eq 0 ]] || { case_result fail "CHECK rc=$CNI_RC"; return; }
   [[ $(grep -c "^CHECK" /var/run/ovsci-cni-calls/counting-ipam.log) -eq 0 ]] \
     || { case_result fail "IPAM CHECK ran in userspace mode"; return; }
-  # Cache drift must fail: a fresh CHECK against an unknown container id errors.
+  # Cache drift must fail: a CHECK against an unknown container id errors.
   printf '%s' "$(jq -c 'del(.prevResult)' /tmp/conf-vfio-check.json)" > /tmp/conf-vfio-drift.json
   cni_call CHECK "$id-drift" "/run/netns/$netns" net1 /tmp/conf-vfio-drift.json
-  [[ $CNI_RC -ne 0 ]] || echo "note: drift CHECK unexpectedly succeeded"
+  [[ $CNI_RC -ne 0 ]] || { case_result fail "drift CHECK against unknown container id succeeded"; return; }
   case_result pass
 
   case_start "vfio-del-retains-binding"
@@ -491,7 +495,7 @@ EOF
   case_start "vdpa-add"
   cni_call ADD "$id" "/run/netns/$netns" net1 /tmp/conf-vdpa.json
   [[ $CNI_RC -eq 0 ]] || { case_result fail "ADD rc=$CNI_RC: $(tail -1 "$OVSCI_LOGS"/cni-$id-ADD.err)"; return; }
-  local rep mac_res
+  local rep mac_res cfg_mac
   rep=$(jq -r '.interfaces[0].name' "$CNI_STDOUT")
   mac_res=$(jq -r '.interfaces[1].mac // empty' "$CNI_STDOUT")
   [[ $rep == msnicr* ]] || { case_result fail "unexpected rep $rep"; return; }
@@ -500,10 +504,12 @@ EOF
   ip -n "$netns" link show net1 >/dev/null 2>&1 && { case_result fail "net1 exists in netns"; return; }
   [[ $(grep -c "^ADD" /var/run/ovsci-cni-calls/counting-ipam.log) -eq 0 ]] \
     || { case_result fail "IPAM ADD ran in vdpa mode"; return; }
-  # The returned MAC is the live vDPA config MAC (read from the port state).
-  local cfg_mac
-  cfg_mac=$(ip -d link show dev "$UPLINK" | grep -A2 'vf 3' | grep -oP 'ether \K[0-9a-f:]+')
-  [[ $mac_res == "$cfg_mac" ]] || echo "note: mac $mac_res vs vf cfg $cfg_mac"
+  # The returned MAC is the live vDPA config MAC, which the mock keeps in
+  # lockstep with the netlink VF MAC (one source of truth).
+  cfg_mac=$(vf_mac "$UPLINK" "$(jq -r .vdpa.vf "$OVSCI_FACTS")")
+  [[ -n $cfg_mac ]] || { case_result fail "no netlink VF info for the vdpa VF"; return; }
+  [[ $mac_res == "$cfg_mac" ]] \
+    || { case_result fail "returned MAC $mac_res != VF config MAC $cfg_mac"; return; }
   case_result pass "rep=$rep mac=$mac_res"
 
   case_start "vdpa-check-live"
@@ -553,7 +559,9 @@ vdpa_traffic() {
   local br=ovsci-br-vdpat id=vdpat netnsA=ovsci-vdpat-a netnsB=ovsci-vdpat-b
   local vdpa=$(vf_json 3)
   local rep=$(jq -r .rep <<<"$vdpa") mac=$(jq -r .mac <<<"$vdpa")
-  local vf0=$(vf_json 0) vf0_pci=$(jq -r .pci <<<"$vf0") vf0_rep=$(jq -r .rep <<<"$vf0")
+  local vf0=$(vf_json 0)
+  local vf0_pci=$(jq -r .pci <<<"$vf0") vf0_rep=$(jq -r .rep <<<"$vf0")
+  local TPMD_PID
   ovs add-br "$br"
   netns_add "$netnsA"; netns_add "$netnsB"
   local info=/var/run/ovsci-devinfo-vdpat.json
@@ -562,14 +570,16 @@ vdpa_traffic() {
 EOF
 
   case_start "vdpa-traffic-consumer"
-  # DPDK virtio-user over the allocated vhost-vdpa chardev reflects frames.
+  # DPDK virtio-user over the allocated vhost-vdpa chardev reflects frames
+  # with the Ethernet addresses swapped (macswap), so the kernel peer's raw
+  # frames come back addressed to the peer's own MAC.
   rm -f /tmp/vdpa-testpmd.in
   mkfifo /tmp/vdpa-testpmd.in
   /opt/ovsci/bin/dpdk-testpmd -l 0-2 -n 2 -m 256 --file-prefix vdpa --no-pci \
     --vdev="net_virtio_user0,path=$VDPA_CHARDEV" \
-    -- -i --total-num-mbufs=8192 --forward-mode=io < /tmp/vdpa-testpmd.in \
+    -- -i --total-num-mbufs=8192 --forward-mode=macswap < /tmp/vdpa-testpmd.in \
     > /tmp/vdpa-testpmd.out 2>&1 &
-  local TPMD_PID=$!
+  TPMD_PID=$!
   exec 4> /tmp/vdpa-testpmd.in
   sleep 8
   echo "start" >&4
@@ -586,67 +596,58 @@ EOF
   [[ $CNI_RC -eq 0 ]] || { echo "quit" >&4; case_result fail "ADD vdpa rc=$CNI_RC"; return; }
   cni_call ADD "$id-peer" "/run/netns/$netnsB" net1 /tmp/conf-vdpat-peer.json
   [[ $CNI_RC -eq 0 ]] || { echo "quit" >&4; case_result fail "ADD peer rc=$CNI_RC"; return; }
-  local ip_b
-  ip_b=$(ip -n "$netnsB" -o addr show net1 | grep -oP 'inet \K[0-9.]+')
   ip -n "$netnsB" link set net1 up
-  # The peer resolves the vDPA port through a static neighbor entry.
-  ip -n "$netnsB" neigh replace 10.106.0.99 lladdr "$mac" dev net1
-  local rep_v
+  local rep_v before
   rep_v=$(jq -r '.interfaces[0].name' "$OVSCI_LOGS/cni-$id-vdpa-ADD.out")
-  local before
   before=$(ovs_port_counters "$rep_v")
-  if ! ip netns exec "$netnsB" python3 "$OVSCI_ECHO" \
-      --target 10.106.0.99 --port 4601 --count 25 \
+  # Raw L2 nonce exchange: the peer's frames traverse the vDPA RX ring and
+  # the macswapped reflections come back through the vDPA TX ring and OVS.
+  if ! ip netns exec "$netnsB" python3 "$OVSCI_TESTDATA/native-wire-probe.py" \
+      --iface net1 --dst-mac "$mac" --count 25 --port 4601 \
       --report "$OVSCI_LOGS/vdpa-traffic.json" > "$OVSCI_LOGS/vdpa-traffic.log" 2>&1; then
     echo "quit" >&4
     case_result fail "bidirectional vhost-vdpa traffic through OVS failed: $(tail -2 "$OVSCI_LOGS/vdpa-traffic.log")"
     return
   fi
-  grep -q '"loss":0' "$OVSCI_LOGS/vdpa-traffic.log" || { echo "quit" >&4; case_result fail "nonzero loss"; return; }
+  probe_ok "$OVSCI_LOGS/vdpa-traffic.json" || { echo "quit" >&4; case_result fail "nonzero loss"; return; }
   echo "show port xstats 0" >&4
   sleep 1
-  echo "stop" >&4; echo "quit" >&4
-  wait "$TPMD_PID" 2>/dev/null || true
   cp /tmp/vdpa-testpmd.out "$OVSCI_LOGS/vdpa-testpmd-after.out"
-  local after
+  local after rep_rx rep_tx
   after=$(ovs_port_counters "$rep_v")
-  local rep_rx rep_tx
   read -r rep_rx rep_tx _ _ <<<"$(counters_delta "$before" "$after")"
   ((rep_tx > 0)) || { case_result fail "rep TX counters did not move"; return; }
   ((rep_rx > 0)) || { case_result fail "rep RX counters did not move"; return; }
-  grep -q "rx_q0_packets" "$OVSCI_LOGS/vdpa-testpmd-after.out" || true
-  case_result pass "rep_tx=$rep_tx"
+  grep -q "rx_q0_packets" "$OVSCI_LOGS/vdpa-testpmd-after.out" \
+    || { case_result fail "no rx_q0_packets in the testpmd xstats"; return; }
+  case_result pass "rep_tx=$rep_tx rep_rx=$rep_rx"
 
   case_start "vdpa-drop-control"
-  # An OVS drop rule kills the session through the selected representor.
-  cni_call ADD "$id-vdpa" "/run/netns/$netnsA" net1 /tmp/conf-vdpat.json || true
-  ovs_drop_rule "$br" 4602
-  ip -n "$netnsB" neigh replace 10.106.0.99 lladdr "$mac" dev net1
-  rm -f /tmp/vdpa-testpmd2.in; mkfifo /tmp/vdpa-testpmd2.in
-  /opt/ovsci/bin/dpdk-testpmd -l 0-2 -n 2 -m 256 --file-prefix vdpa2 --no-pci \
-    --vdev="net_virtio_user0,path=$VDPA_CHARDEV" \
-    -- -i --total-num-mbufs=8192 --forward-mode=io < /tmp/vdpa-testpmd2.in \
-    > /tmp/vdpa-testpmd2.out 2>&1 &
-  TPMD_PID=$!
-  exec 5> /tmp/vdpa-testpmd2.in
-  sleep 8; echo "start" >&5; sleep 2
-  if ip netns exec "$netnsB" python3 "$OVSCI_ECHO" --target 10.106.0.99 --port 4602 --count 5 \
+  # The probe targets dport 4603 (4602+1): an OVS drop rule on that port
+  # kills the session through the selected representor.
+  ovs_drop_rule "$br" 4603
+  if ip netns exec "$netnsB" python3 "$OVSCI_TESTDATA/native-wire-probe.py" \
+      --iface net1 --dst-mac "$mac" --count 5 --port 4602 --timeout 1.5 \
       > "$OVSCI_LOGS/vdpa-drop.log" 2>&1; then
-    ovs_del_drop_rule "$br" 4602
-    echo "quit" >&5
+    ovs_del_drop_rule "$br" 4603
+    echo "stop" >&4; echo "quit" >&4
     case_result fail "traffic passed through an explicit OVS drop rule"
     return
   fi
-  ovs_del_drop_rule "$br" 4602
-  # Recovery: the same exchange succeeds once forwarding is restored.
-  ip netns exec "$netnsB" python3 "$OVSCI_ECHO" --target 10.106.0.99 --port 4603 --count 5 \
-    > "$OVSCI_LOGS/vdpa-recover.log" 2>&1 \
-    || { echo "quit" >&5; case_result fail "no recovery after rule removal"; return; }
-  echo "quit" >&5
-  wait "$TPMD_PID" 2>/dev/null || true
+  ovs_del_drop_rule "$br" 4603
+  # Recovery: a fresh exchange succeeds once forwarding is restored.
+  ip netns exec "$netnsB" python3 "$OVSCI_TESTDATA/native-wire-probe.py" \
+    --iface net1 --dst-mac "$mac" --count 5 --port 4604 \
+    --report "$OVSCI_LOGS/vdpa-recover.json" > "$OVSCI_LOGS/vdpa-recover.log" 2>&1 \
+    || { echo "stop" >&4; echo "quit" >&4; case_result fail "no recovery after rule removal"; return; }
+  probe_ok "$OVSCI_LOGS/vdpa-recover.json" \
+    || { echo "stop" >&4; echo "quit" >&4; case_result fail "recovery exchange had loss"; return; }
   case_result pass
 
   case_start "vdpa-traffic-cleanup"
+  echo "stop" >&4; echo "quit" >&4
+  wait "$TPMD_PID" 2>/dev/null || true
+  cp /tmp/vdpa-testpmd.out "$OVSCI_LOGS/vdpa-testpmd-final.out"
   cni_call DEL "$id-vdpa" "" net1 /tmp/conf-vdpat.json || true
   cni_call DEL "$id-peer" "" net1 /tmp/conf-vdpat-peer.json || true
   netns_del "$netnsA"; netns_del "$netnsB"

@@ -38,19 +38,21 @@ counting IPAM fixture that records IPAM invocations.
 ## Layout
 
 - `run.sh` — runner-side orchestration: host bootstrap, candidate build,
-  DPDK build in a matching CentOS Stream 9 container, VM/cluster bring-up,
-  staging, phase execution.
+  prebuilt DPDK consumer extraction, VM/cluster bring-up, staging, phase
+  execution.
 - `native-igb.sh` — guest: the native QEMU igb VF queue proof (runs before
   the mock driver binds the PF).
 - `lib/guest-devices.sh` — guest: builds and binds the mock driver, creates
   the VF/representor topology, publishes the vDPA endpoint, writes
   `/opt/ovsci/device-facts.json`.
+- `lib/common.sh` — guest: shared suite helpers (case results, JUnit/JSON
+  reporting, CNI invocation, OVS and counter assertions).
 - `direct-cni.sh` — guest: direct binary suite (real `ip netns` sandboxes,
   CNI 1.0.0 stdin, ADD/CHECK/DEL assertions).
 - `kubernetes-deploy.sh` — runner: pinned Multus + device plugin deployment
-  from the live device facts.
+  from the live device facts, one resource pool per selected mode.
 - `kubernetes.sh` — guest: Kubernetes allocation suite (real pods, resource
-  requests, PodResources correlation, traffic, teardown, reallocation).
+  requests, DeviceInfo correlation, traffic, teardown, reallocation).
 - `collect.sh`, `cleanup.sh` — diagnostics and teardown.
 - `testdata/` — pinned manifests and fixtures (device plugin DaemonSet,
   counting IPAM, tee shim, packet helpers).
@@ -63,8 +65,8 @@ and building out of tree; the suite itself requires the hosted runner (KVM).
 
 ## Pins
 
-All versions live in `.github/workflows/qemu-e2e.yaml` and are recorded in
-the `candidate-build.txt` artifact: CentOS Stream 9 image digest, kcli,
-Kubernetes, Multus v4.3.2, device plugin v3.11.0, CNI plugins v1.0.1, the
-DPDK consumer image (`quay.io/schseba/dpdk:latest`, digest resolved per run)
-and the mock driver commit.
+All versions live in `.github/workflows/qemu-e2e.yaml` and are recorded per
+run in the artifacts: `pins.txt` (CentOS Stream 9 image digest, kcli,
+Kubernetes, Multus, device plugin, CNI plugins, DPDK consumer image, mock
+driver commit) and `candidate-build.txt` (source revision, binary digests,
+resolved DPDK image digest, fetched-fixture digests).

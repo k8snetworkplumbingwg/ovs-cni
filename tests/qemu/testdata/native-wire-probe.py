@@ -4,9 +4,11 @@
 Runs in the guest bound to the sidecar NIC that shares the isolated
 two-port bridge with the emulated igb PF TAP. Sends untagged IPv4/UDP
 frames carrying nonce payloads to the VF MAC and expects every frame to
-be reflected back by the DPDK testpmd io-mode consumer on the other end
-of the PF TAP. A directional exchange passes only when every sent frame
-is received back with its payload intact.
+be reflected back by the DPDK testpmd macswap-mode consumer on the other
+end of the PF TAP (macswap swaps the Ethernet addresses, so the reply is
+addressed to us and lands as PACKET_HOST; outgoing clones of our own
+frames are ignored). A directional exchange passes only when every sent
+frame is received back with its payload intact.
 
   usage: native-wire-probe.py --iface eth2 --dst-mac 52:54:00:.. \
          --count 50 [--port 45678] [--report path]
@@ -67,6 +69,7 @@ def main() -> int:
     p.add_argument("--dst-mac", required=True)
     p.add_argument("--count", type=int, default=50)
     p.add_argument("--port", type=int, default=45678)
+    p.add_argument("--timeout", type=float, default=2.0)
     p.add_argument("--report")
     args = p.parse_args()
 
@@ -78,11 +81,19 @@ def main() -> int:
     src_ip, dst_ip = "192.168.200.50", "192.168.200.60"
     sport, dport = args.port, args.port + 1
     tag = os.urandom(8).hex()
-    payloads = []
 
     # Discover our own source MAC for the reflected dst.
     with open("/sys/class/net/%s/address" % args.iface) as f:
         src = bytes.fromhex(f.read().strip().replace(":", ""))
+
+    def reply_of(frame: bytes, expect: bytes):
+        # addr[2] is the packet type: 0 == PACKET_HOST (delivered to us).
+        # Outgoing clones of our own frames (PACKET_OUTGOING) are not replies.
+        _, _, pkttype, _, _ = frame[1]
+        if pkttype != 0:
+            return False
+        payload = parse_dst(frame[0])
+        return payload is not None and payload == expect
 
     sent = received = 0
     mismatched = 0
@@ -95,36 +106,29 @@ def main() -> int:
         s.send(frame)
         sent += 1
         tx_bytes += len(frame)
-        payloads.append(body)
-        deadline = time.time() + 2.0
+        deadline = time.time() + args.timeout
         answered = False
         while time.time() < deadline:
             try:
-                got, _ = s.recvfrom(65535)
+                got = s.recvfrom(65535)
             except socket.timeout:
                 continue
-            payload = parse_dst(got)
-            if payload is None:
-                continue
-            rx_bytes += len(got)
-            if payload in payloads:
+            if reply_of(got, body):
                 received += 1
+                rx_bytes += len(got[0])
                 answered = True
                 break
             mismatched += 1
         if not answered and i == args.count - 1:
-            deadline = time.time() + 2.0
+            deadline = time.time() + args.timeout
             while time.time() < deadline:
                 try:
-                    got, _ = s.recvfrom(65535)
+                    got = s.recvfrom(65535)
                 except socket.timeout:
                     break
-                payload = parse_dst(got)
-                if payload is None:
-                    continue
-                rx_bytes += len(got)
-                if payload in payloads:
+                if reply_of(got, body):
                     received += 1
+                    rx_bytes += len(got[0])
                     break
                 mismatched += 1
         time.sleep(0.02)

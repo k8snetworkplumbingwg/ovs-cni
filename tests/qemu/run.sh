@@ -206,7 +206,11 @@ sdn: flannel
 autolabeller: false
 vmrules:
   - $VM:
+      # kcli vmrules REPLACE the per-VM nets from the cluster plan, so the
+      # management network must be listed first or the cluster create hangs
+      # with no API path to the VM.
       nets:
+        - name: ${CLUSTER_NAME}-mgmt
         - name: ${CLUSTER_NAME}-wire
           type: igb
           vfio: true
@@ -285,7 +289,8 @@ stage_transfer() {
   log "Staging artifacts into the guest over the management network"
   sudo -n python3 -m http.server "$HTTP_PORT" --directory "$STAGE" >/dev/null 2>&1 &
   local http_pid=$!
-  trap 'sudo -n kill $http_pid 2>/dev/null || true' RETURN
+  local cleanup_transfer="sudo -n kill $http_pid 2>/dev/null || true"
+  trap "$cleanup_transfer" RETURN
   sleep 1
   tar -C "$STAGE" -czf "$STAGE/tests.tar.gz" tests
   gssh <<EOF
@@ -325,12 +330,33 @@ ls /opt/ovsci-tests
 EOF
   gssh 'uname -a; grep PRETTY /etc/os-release; rpm -q openvswitch3.5 2>/dev/null || rpm -q openvswitch; ovs-vsctl --version | head -1; free -g | head -2' \
     > "$OVSCI_ARTIFACTS/guest-env.txt" || true
+  # Stop the staging HTTP server and drop the RETURN trap so later function
+  # returns cannot kill a recycled pid.
+  eval "$cleanup_transfer"
+  trap - RETURN
 }
 
 # ---------------------------------------------------------------- main ----
 main() {
   [[ $# -gt 0 && $1 != all ]] && MODES=$1
+  # Fail fast on a mistyped mode name instead of running a silently
+  # reduced suite.
+  local m
+  for m in ${MODES//,/ }; do
+    case $m in
+      veth|kernel-vf|vfio|vdpa|native-igb) ;;
+      *) die "unknown mode '$m' (veth,kernel-vf,vfio,vdpa,native-igb)" ;;
+    esac
+  done
+  export MODES
   mkdir -p "$STAGE/bin"
+  {
+    echo "kcli=$KCLI_VERSION"
+    echo "centos_image=$CENTOS_IMAGE_URL sha256=$CENTOS_IMAGE_SHA256"
+    echo "k8s=$K8S_VERSION multus=$MULTUS_VERSION sndp=$SNDP_VERSION"
+    echo "cni_plugins=$CNI_PLUGINS_VERSION dpdk_image=$DPDK_IMAGE"
+    echo "mock_driver=$MOCK_DRIVER_REPO@$MOCK_DRIVER_REF"
+  } > "$OVSCI_ARTIFACTS/pins.txt"
   host_setup
   build_candidate
   fetch_dpdk

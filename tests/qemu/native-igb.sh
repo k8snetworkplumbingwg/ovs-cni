@@ -52,15 +52,16 @@ GROUP=$(basename "$(readlink -f "$(find /sys/kernel/iommu_groups -name "$VF_BDF"
 case_result pass "group=$GROUP bdf=$VF_BDF"
 
 case_start "native-igb-dpdk-rings"
-# DPDK testpmd drives the real emulated VF rings in io (reflect) mode.
+# DPDK testpmd drives the real emulated VF rings in macswap (reflect) mode:
+# RX frames are retransmitted with the Ethernet addresses swapped, so the
+# probe's frames come back addressed to the sidecar MAC.
 rm -f /tmp/native-testpmd.in /tmp/native-testpmd.out
 mkfifo /tmp/native-testpmd.in
 /opt/ovsci/bin/dpdk-testpmd -l 0-3 -n 2 -m 256 --file-prefix native -a "$VF_BDF" \
-  -- -i --total-num-mbufs=8192 --forward-mode=io < /tmp/native-testpmd.in > /tmp/native-testpmd.out 2>&1 &
+  -- -i --total-num-mbufs=8192 --forward-mode=macswap < /tmp/native-testpmd.in > /tmp/native-testpmd.out 2>&1 &
 TPMD_PID=$!
 exec 3> /tmp/native-testpmd.in
 sleep 10
-echo "set fwd io" >&3
 echo "start" >&3
 sleep 3
 if ! grep -q "Press enter" /tmp/native-testpmd.out; then
@@ -84,7 +85,7 @@ if ! python3 "$OVSCI_TESTDATA/native-wire-probe.py" \
   cp /tmp/native-testpmd.out "$OVSCI_LOGS/native-testpmd-after.out"
   fail_case "bidirectional native payload through the PF TAP failed"
 fi
-grep -q '"loss":0' "$OVSCI_LOGS/native-wire.json" || fail_case "payload loss nonzero"
+probe_ok "$OVSCI_LOGS/native-wire.json" || fail_case "payload loss or mismatch nonzero"
 echo "show port xstats 0" >&3
 sleep 2
 echo "stop" >&3

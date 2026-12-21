@@ -40,14 +40,14 @@ dmesg --level=emerg,alert,crit,err,warn | tail -n 400 > $D/logs/dmesg.log
 uname -a > $D/logs/uname.txt
 lspci -Dnnk > $D/sys/lspci.txt 2>&1
 for d in /sys/bus/pci/devices/*; do
-  [ -d "$d/sriov_numvfs" ] && {
+  [ -e "$d/sriov_numvfs" ] && {
     b=$(basename "$d")
     echo "== $b numvfs=$(cat "$d/sriov_numvfs") totalvfs=$(cat "$d/sriov_totalvfs") driver=$(basename "$(readlink -f "$d/driver")")"
   }
 done > $D/sys/sriov.txt
 devlink -j dev show > $D/sys/devlink-dev.json 2>&1
 devlink -j port show > $D/sys/devlink-ports.json 2>&1
-devlink dev eswitch show pci/* > $D/sys/eswitch.txt 2>&1
+devlink dev eswitch show > $D/sys/eswitch.txt 2>&1
 ls -la /sys/bus/vdpa/devices/ > $D/sys/vdpa-list.txt 2>&1
 for v in /sys/bus/vdpa/devices/*; do
   [ -d "$v" ] || continue
@@ -80,7 +80,7 @@ kubectl -n kube-system describe daemonset kube-sriov-device-plugin > $D/k8s/srio
 kubectl -n kube-system logs daemonset/kube-sriov-device-plugin --tail=200 > $D/k8s/sriovdp.log 2>&1
 kubectl -n kube-system logs daemonset/kube-multus-ds --tail=200 > $D/k8s/multus.log 2>&1
 kubectl -n ovsci-pods get pods -o json > $D/k8s/ovsci-pods.json 2>&1
-kubectl get node -o json | jq '.status.allocatable' > $D/k8s/allocatable.json 2>&1
+kubectl get nodes -o json | jq '[.items[].status.allocatable]' > $D/k8s/allocatable.json 2>&1
 journalctl -u kubelet --no-pager -n 300 > $D/logs/kubelet.log 2>&1
 journalctl -u openvswitch --no-pager -n 200 > $D/logs/ovs.log 2>&1
 journalctl --no-pager -n 300 > $D/logs/journal.log 2>&1

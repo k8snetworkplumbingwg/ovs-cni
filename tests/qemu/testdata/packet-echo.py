@@ -14,6 +14,7 @@ import argparse
 import hashlib
 import json
 import os
+import signal
 import socket
 import sys
 import time
@@ -46,6 +47,7 @@ def listen(args) -> int:
     s.settimeout(1.0)
     seen = []
     deadline = time.time() + 3600
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
         while time.time() < deadline:
             try:
@@ -89,19 +91,22 @@ def drive(args) -> int:
         tx_bytes += len(body)
         got = None
         deadline = time.time() + args.timeout
+        # Wait for the exact echo of this payload; late duplicates of
+        # earlier payloads must not stand in for a real reply.
         while time.time() < deadline:
             try:
                 data, addr = s.recvfrom(65535)
             except socket.timeout:
                 continue
-            rx_bytes += len(data)
-            if data in payloads:
+            if data == body:
                 got = data
                 received += 1
+                rx_bytes += len(data)
                 break
-            mismatched += 1
-            if len(mismatch_examples) < 3:
-                mismatch_examples.append(data[:64].decode("utf-8", "replace"))
+            if data not in payloads:
+                mismatched += 1
+                if len(mismatch_examples) < 3:
+                    mismatch_examples.append(data[:64].decode("utf-8", "replace"))
         if got is None and i == args.count - 1:
             # one last patient drain for stragglers
             deadline = time.time() + args.timeout
@@ -110,11 +115,12 @@ def drive(args) -> int:
                     data, addr = s.recvfrom(65535)
                 except socket.timeout:
                     break
-                rx_bytes += len(data)
-                if data in payloads:
+                if data == body:
                     received += 1
+                    rx_bytes += len(data)
                     break
-                mismatched += 1
+                if data not in payloads:
+                    mismatched += 1
         time.sleep(args.interval)
     s.close()
     report = {

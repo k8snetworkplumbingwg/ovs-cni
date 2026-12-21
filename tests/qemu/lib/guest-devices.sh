@@ -21,6 +21,8 @@ info() { echo "devices: $*"; }
 [[ -d /lib/modules/$(uname -r)/build ]] || fail "kernel-devel for the running kernel is missing"
 [[ $(make -s -C /lib/modules/$(uname -r)/build kernelrelease) == "$(uname -r)" ]] \
   || fail "kernel build tree does not match the running kernel"
+mountpoint -q /sys/kernel/debug || mount -t debugfs none /sys/kernel/debug \
+  || fail "debugfs is required for the mock stats"
 
 case "$(systemd-detect-virt --vm)" in
   qemu|kvm) ;;
@@ -96,8 +98,10 @@ VDPA_NAME=$(basename "$(readlink -f /sys/bus/vdpa/devices/$VDPA_BDF 2>/dev/null)
 [[ -n $VDPA_NAME && -d /sys/bus/vdpa/devices/$VDPA_BDF ]] || fail "the vDPA child $VDPA_BDF is missing"
 VDPA_DRIVER=$(basename "$(readlink -f /sys/bus/vdpa/devices/$VDPA_BDF/driver)")
 [[ $VDPA_DRIVER == vhost_vdpa ]] || fail "the vDPA child is on $VDPA_DRIVER, expected vhost_vdpa"
-VDPA_CHARDEV=$(ls /dev/vhost-vdpa-* 2>/dev/null | head -1)
-[[ -n $VDPA_CHARDEV && -c $VDPA_CHARDEV ]] || fail "no /dev/vhost-vdpa-* character device"
+mapfile -t vdpa_chardevs < <(ls /dev/vhost-vdpa-* 2>/dev/null || true)
+((${#vdpa_chardevs[@]} == 1)) || fail "expected exactly one vhost-vdpa chardev, got ${vdpa_chardevs[*]:-none}"
+VDPA_CHARDEV=${vdpa_chardevs[0]}
+[[ -c $VDPA_CHARDEV ]] || fail "$VDPA_CHARDEV is not a character device"
 VDPA_NODE=$(basename "$VDPA_CHARDEV")
 
 # NM: leave the fixture devices alone from here on.

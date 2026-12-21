@@ -23,6 +23,14 @@ declare -a FAILURES=()
 declare -i TOTAL=0 PASSED=0 FAILED=0
 _CURRENT=""
 
+xml_escape() {
+  local s=$1
+  s=${s//&/&amp;}
+  s=${s//</&lt;}
+  s=${s//\]\]>/]]&gt;}
+  printf '%s' "$s"
+}
+
 junit_write() {
   local suite=$1 out="$OVSCI_RESULTS/junit-$suite.xml" ts
   ts=$(date -u +%Y-%m-%dT%H:%M:%S)
@@ -34,14 +42,14 @@ junit_write() {
       "$suite" "$TOTAL" "$FAILED" "$ts"
     local entry name status detail msg
     for entry in "${CASES[@]}"; do
-      name=${entry%%|*}
+      name=$(xml_escape "${entry%%|*}")
       status=$(cut -d'|' -f2 <<<"$entry")
       detail=${entry#*|}; detail=${detail#*|}
-      msg=${detail//\]\]>/]]&gt;}
-      msg=${msg//&/&amp;}
+      msg=$(xml_escape "$detail")
       printf '<testcase name="%s" classname="qemu.%s"' "$name" "$suite"
       if [[ $status != pass ]]; then
-        printf '><![CDATA[%s]]></testcase>\n' "$msg"
+        printf '><failure message="%s"><![CDATA[%s]]></failure></testcase>\n' \
+          "$msg" "$msg"
       else
         printf '/>\n'
       fi
@@ -104,10 +112,11 @@ finish_suite() {
       "$suite" "$TOTAL" "$PASSED" "$FAILED"
     local first=true entry name status detail
     for entry in "${CASES[@]}"; do
-      name=${entry%%|*}; status=$(cut -d'|' -f2 <<<"$entry"); detail=${entry##*|}
+      name=${entry%%|*}; status=$(cut -d'|' -f2 <<<"$entry"); detail=${entry#*|}; detail=${detail#*|}
       $first || printf ','
       first=false
-      printf '{"name":"%s","status":"%s","detail":"%s"}' "$name" "$status" "${detail//\"/\\\"}"
+      jq -cn --arg n "$name" --arg s "$status" --arg d "$detail" \
+        '{name:$n,status:$s,detail:$d}'
     done
     printf '\n]}\n'
   } > "$OVSCI_RESULTS/results-$suite.json"
@@ -131,12 +140,12 @@ trap on_suite_exit EXIT
 cni_call() {
   local command=$1 id=$2 netns=$3 ifname=$4 stdin=$5 args=${6:-}
   local out="$OVSCI_LOGS/cni-$id-$command.out" err="$OVSCI_LOGS/cni-$id-$command.err"
-  local bin=${OVSCI_CALL_BIN:-$OVSCI_OVS_BIN}
+  local bin=${OVSCI_CALL_BIN:-$OVSCI_OVS_BIN} rc=0
   CNI_COMMAND=$command CNI_CONTAINERID=$id \
     CNI_NETNS=${netns:-} CNI_IFNAME=$ifname \
     CNI_PATH=$OVSCI_CNI_PATH CNI_ARGS=$args \
-    "$bin" < "$stdin" > "$out" 2> "$err" || true
-  CNI_RC=$?
+    "$bin" < "$stdin" > "$out" 2> "$err" || rc=$?
+  CNI_RC=$rc
   [[ $CNI_RC -eq 0 ]] || echo "### cni $command rc=$CNI_RC: $(tail -1 "$err")"
   CNI_STDOUT=$out
 }
@@ -194,7 +203,12 @@ ovs_del_drop_rule() {
 ovs_port_counters() {
   local iface=$1
   ip -j -s link show dev "$iface" 2>/dev/null | \
-    jq -r '.[0].stats | "\(rx_bytes) \(tx_bytes) \(rx_packets) \(tx_packets)"' 2>/dev/null || echo "0 0 0 0"
+    jq -r '.[0].stats | "\(.rx_bytes) \(.tx_bytes) \(.rx_packets) \(.tx_packets)"' 2>/dev/null || echo "0 0 0 0"
+}
+
+# True when the JSON traffic report at <file> shows zero loss and mismatches.
+probe_ok() {
+  jq -e '(.loss // -1) == 0 and ((.mismatched // 0) == 0)' "$1" >/dev/null 2>&1
 }
 
 iface_counters() {
@@ -256,7 +270,14 @@ mock_stat() {
 }
 
 tc_filter_packets() {
-  local dev=$1
-  tc -j -s filter show dev "$dev" ingress 2>/dev/null | \
-    jq '[.. | objects | select(has("packets")) | .packets] | add // 0'
+  local dev=$1 out
+  out=$(tc -j -s filter show dev "$dev" ingress 2>/dev/null | \
+    jq '[.. | objects | select(has("packets")) | .packets] | add // 0' 2>/dev/null) || true
+  echo "${out:-0}"
+}
+
+# vf_mac <uplink> <vf-index>: the PF netlink VF MAC, via iproute2 JSON.
+vf_mac() {
+  ip -j -d link show dev "$1" 2>/dev/null | \
+    jq -r --argjson vf "$2" '.[0].vfinfo_list[]? | select(.vf == $vf) | .mac' 2>/dev/null
 }
