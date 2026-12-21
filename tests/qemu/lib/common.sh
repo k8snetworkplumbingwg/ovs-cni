@@ -205,7 +205,7 @@ ovs_del_drop_rule() {
 ovs_port_counters() {
   local iface=$1
   ip -j -s link show dev "$iface" 2>/dev/null | \
-    jq -r '.[0].stats | "\(.rx_bytes) \(.tx_bytes) \(.rx_packets) \(.tx_packets)"' 2>/dev/null || echo "0 0 0 0"
+    jq -r '.[0].stats64 | "\(.rx.bytes) \(.tx.bytes) \(.rx.packets) \(.tx.packets)"' 2>/dev/null || echo "0 0 0 0"
 }
 
 # True when the JSON traffic report at <file> shows zero loss and mismatches.
