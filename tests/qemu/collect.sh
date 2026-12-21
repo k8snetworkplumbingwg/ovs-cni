@@ -86,6 +86,7 @@ journalctl -u kubelet --no-pager -n 300 > $D/logs/kubelet.log 2>&1
 journalctl -u openvswitch --no-pager -n 200 > $D/logs/ovs.log 2>&1
 journalctl --no-pager -n 300 > $D/logs/journal.log 2>&1
 crictl ps -a > $D/k8s/crictl.txt 2>&1
+cp /tmp/*testpmd*.out $D/dpdk/ 2>/dev/null
 ls -la /var/run/k8s.cni.cncf.io/devinfo/dp > $D/cni/devinfo-ls.txt 2>&1
 cat /var/run/k8s.cni.cncf.io/devinfo/dp/*.json > $D/cni/devinfo.json 2>&1
 ls -la /var/run/ovsci-cni-calls > $D/cni/shim-ls.txt 2>&1

@@ -277,7 +277,7 @@ spec:
   containers:
   - name: main
     image: registry.access.redhat.com/ubi9/ubi
-    command: ["/bin/bash", "-c", "(echo start; for i in \$(seq 1 240); do sleep 10; echo \"show port xstats 0\"; done; echo quit) | /opt/ovsci/bin/dpdk-testpmd -l 0-2 -n 2 -m 256 --file-prefix vdpa --no-pci --vdev=net_virtio_user0,path=$VDPA_CHARDEV -- -i --total-num-mbufs=4096 --forward-mode=macswap > /tmp/tpmd.log 2>&1"]
+    command: ["/bin/bash", "-c", "(echo start; for i in \$(seq 1 240); do sleep 10; echo \"show port xstats 0\"; done; echo quit) | /opt/ovsci/bin/dpdk-testpmd -l 0-2 -n 2 -m 256 --file-prefix vdpa --no-pci --force-max-simd-bitwidth=128 --vdev=net_virtio_user0,path=$VDPA_CHARDEV -- -i --total-num-mbufs=4096 --forward-mode=macswap > /tmp/tpmd.log 2>&1"]
     resources:
       requests: {ovsci.io/vf-vdpa: "1", hugepages-2Mi: "256Mi", memory: "512Mi"}
       limits: {ovsci.io/vf-vdpa: "1", hugepages-2Mi: "256Mi", memory: "512Mi"}
@@ -452,7 +452,7 @@ EOF
     && { case_result fail "net1 exists in the vfio pod"; return; }
   # The workload can actually open the group.
   kubectl -n "$POD_NS" exec vfio-pod -- bash -c \
-    "'/opt/ovsci/bin/dpdk-testpmd' -l 0-1 -n 2 -m 128 --file-prefix probe -a $vfio_bdf -- --total-num-mbufs=1024 -i <<< quit" \
+    "'/opt/ovsci/bin/dpdk-testpmd' -l 0-1 -n 2 -m 128 --file-prefix probe --force-max-simd-bitwidth=128 -a $vfio_bdf -- --total-num-mbufs=1024 -i <<< quit" \
     > "$OVSCI_LOGS/k8s-vfio-open.log" 2>&1 \
     && grep -q "Press enter" "$OVSCI_LOGS/k8s-vfio-open.log" \
     || { case_result fail "DPDK could not open the vfio group (see k8s-vfio-open.log)"; return; }

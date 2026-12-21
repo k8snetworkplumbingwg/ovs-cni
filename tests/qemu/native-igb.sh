@@ -73,14 +73,19 @@ case_result pass "group=$GROUP bdf=$VF_BDF"
 case_start "native-igb-dpdk-rings"
 # DPDK testpmd drives the real emulated VF rings in macswap (reflect) mode:
 # RX frames are retransmitted with the Ethernet addresses swapped, so the
-# probe's frames come back addressed to the sidecar MAC.
+# probe's frames come back addressed to the sidecar MAC. The SIMD cap keeps
+# the prebuilt binary off AVX-512 paths: GitHub runners mix Xeon generations
+# and a partial-feature CPU crashes DPDK's runtime dispatch with SIGILL.
 rm -f /tmp/native-testpmd.in /tmp/native-testpmd.out
 mkfifo /tmp/native-testpmd.in
 /opt/ovsci/bin/dpdk-testpmd -l 0-3 -n 2 -m 256 --file-prefix native -a "$VF_BDF" \
+  --force-max-simd-bitwidth=128 \
   -- -i --total-num-mbufs=8192 --forward-mode=macswap < /tmp/native-testpmd.in > /tmp/native-testpmd.out 2>&1 &
 TPMD_PID=$!
 exec 3> /tmp/native-testpmd.in
 sleep 10
+# Capture the init output before anything can fail silently.
+cp /tmp/native-testpmd.out "$OVSCI_LOGS/native-testpmd.out"
 echo "start" >&3
 sleep 3
 if ! grep -q "Press enter" /tmp/native-testpmd.out; then

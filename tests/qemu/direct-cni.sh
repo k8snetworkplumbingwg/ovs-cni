@@ -576,6 +576,7 @@ EOF
   rm -f /tmp/vdpa-testpmd.in
   mkfifo /tmp/vdpa-testpmd.in
   /opt/ovsci/bin/dpdk-testpmd -l 0-2 -n 2 -m 256 --file-prefix vdpa --no-pci \
+    --force-max-simd-bitwidth=128 \
     --vdev="net_virtio_user0,path=$VDPA_CHARDEV" \
     -- -i --total-num-mbufs=8192 --forward-mode=macswap < /tmp/vdpa-testpmd.in \
     > /tmp/vdpa-testpmd.out 2>&1 &
