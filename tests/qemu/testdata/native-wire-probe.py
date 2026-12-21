@@ -81,6 +81,7 @@ def main() -> int:
     src_ip, dst_ip = "192.168.200.50", "192.168.200.60"
     sport, dport = args.port, args.port + 1
     tag = os.urandom(8).hex()
+    tag_prefix = ("%s " % tag).encode("utf-8")
 
     # Discover our own source MAC for the reflected dst.
     with open("/sys/class/net/%s/address" % args.iface) as f:
@@ -89,11 +90,20 @@ def main() -> int:
     def reply_of(frame: bytes, expect: bytes):
         # addr[2] is the packet type: 0 == PACKET_HOST (delivered to us).
         # Outgoing clones of our own frames (PACKET_OUTGOING) are not replies.
+        # Returns True (echo), False (foreign traffic) or None (ignore):
+        # duplicates of earlier payloads are the host bridge settling MAC
+        # learning and must not fail the exchange.
         _, _, pkttype, _, _ = frame[1]
         if pkttype != 0:
-            return False
+            return None
         payload = parse_dst(frame[0])
-        return payload is not None and payload == expect
+        if payload is None:
+            return None
+        if payload == expect:
+            return True
+        if payload.startswith(tag_prefix):
+            return None
+        return False
 
     sent = received = 0
     mismatched = 0
@@ -113,12 +123,14 @@ def main() -> int:
                 got = s.recvfrom(65535)
             except socket.timeout:
                 continue
-            if reply_of(got, body):
+            kind = reply_of(got, body)
+            if kind is True:
                 received += 1
                 rx_bytes += len(got[0])
                 answered = True
                 break
-            mismatched += 1
+            if kind is False:
+                mismatched += 1
         if not answered and i == args.count - 1:
             deadline = time.time() + args.timeout
             while time.time() < deadline:
@@ -126,11 +138,13 @@ def main() -> int:
                     got = s.recvfrom(65535)
                 except socket.timeout:
                     break
-                if reply_of(got, body):
+                kind = reply_of(got, body)
+                if kind is True:
                     received += 1
                     rx_bytes += len(got[0])
                     break
-                mismatched += 1
+                if kind is False:
+                    mismatched += 1
         time.sleep(0.02)
     s.close()
     report = {

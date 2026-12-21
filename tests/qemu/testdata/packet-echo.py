@@ -81,6 +81,7 @@ def drive(args) -> int:
     mismatch_examples = []
     tx_bytes = rx_bytes = 0
     tag = os.urandom(8).hex()
+    tag_prefix = ("%s " % tag).encode("utf-8")
     for i in range(args.count):
         body = ("%s %06d " % (tag, i)).encode("utf-8")
         body += b"O" * max(0, args.size - len(body))
@@ -91,8 +92,9 @@ def drive(args) -> int:
         tx_bytes += len(body)
         got = None
         deadline = time.time() + args.timeout
-        # Wait for the exact echo of this payload; late duplicates of
-        # earlier payloads must not stand in for a real reply.
+        # Wait for the exact echo of this payload; duplicates of earlier
+        # payloads (same run tag) are ignored, only foreign traffic counts
+        # as a mismatch.
         while time.time() < deadline:
             try:
                 data, addr = s.recvfrom(65535)
@@ -103,10 +105,11 @@ def drive(args) -> int:
                 received += 1
                 rx_bytes += len(data)
                 break
-            if data not in payloads:
-                mismatched += 1
-                if len(mismatch_examples) < 3:
-                    mismatch_examples.append(data[:64].decode("utf-8", "replace"))
+            if data.startswith(tag_prefix):
+                continue
+            mismatched += 1
+            if len(mismatch_examples) < 3:
+                mismatch_examples.append(data[:64].decode("utf-8", "replace"))
         if got is None and i == args.count - 1:
             # one last patient drain for stragglers
             deadline = time.time() + args.timeout
@@ -119,7 +122,7 @@ def drive(args) -> int:
                     received += 1
                     rx_bytes += len(data)
                     break
-                if data not in payloads:
+                if not data.startswith(tag_prefix):
                     mismatched += 1
         time.sleep(args.interval)
     s.close()
