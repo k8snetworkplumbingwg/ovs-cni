@@ -292,9 +292,18 @@ EOF
     sleep 10
   done
   gssh 'echo "guest is back: $(uname -r)"; dmesg | grep -i -e DMAR -e IOMMU | head -5'
+  # ssh can answer before keepalived re-serves the API VIP, so retry the
+  # wait across transient connection refusals instead of dying on the first.
   export KUBECONFIG="$STAGE/kubeconfig"
-  kubectl wait --for=condition=ready node/"$NODE" --timeout=600s \
-    || { kubectl get nodes -o wide; die "node not ready after reboot"; }
+  local j=0
+  until kubectl wait --for=condition=ready node/"$NODE" --timeout=60s; do
+    ((j+=1))
+    if ((j >= 15)); then
+      kubectl get nodes -o wide || true
+      die "node not ready after reboot"
+    fi
+    sleep 10
+  done
   # flannel/multus need a nudge after a reboot (proven DRA recovery path).
   kubectl -n kube-system delete pod -l k8s-app=kube-dns --ignore-not-found=true || true
   kubectl -n kube-system rollout restart daemonset kube-multus-ds 2>/dev/null || true
