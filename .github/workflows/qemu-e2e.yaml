@@ -1,0 +1,76 @@
+name: QEMU functional e2e
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      modes:
+        description: 'Comma-separated modes to run (veth,kernel-vf,vfio,vdpa,native-igb)'
+        required: false
+        default: ''
+      keep_vm:
+        description: 'Skip teardown for debugging'
+        required: false
+        default: 'false'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qemu-e2e-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  qemu-e2e:
+    name: QEMU VM functional suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      CLUSTER_NAME: ovsci
+      MODES: ${{ github.event.inputs.modes || 'veth,kernel-vf,vfio,vdpa,native-igb' }}
+      KEEP_VM: ${{ github.event.inputs.keep_vm || 'false' }}
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v7
+
+      # Every pin below is a default that tests/qemu/run.sh also accepts from
+      # its environment; each run records the digests it actually used.
+      - name: Set pinned versions
+        run: |
+          {
+            echo "KCLI_VERSION=99.0.202612200915"
+            echo "KCLI_WHEEL_SHA256=df7f9939ccd1c034864c4d30d32ebe80f963e9c501d15ef11d4b06214f247975"
+            echo "CENTOS_IMAGE_URL=https://cloud.centos.org/centos/9-stream/x86_64/images/CentOS-Stream-GenericCloud-9-20261215.0.x86_64.qcow2"
+            echo "CENTOS_IMAGE_SHA256=fd6b277f092cef6552f7163b8bcafa51e89e7b0524f029fea09f76e845afc7ca"
+            echo "K8S_VERSION=1.36.1"
+            echo "MULTUS_VERSION=v4.3.2"
+            echo "MULTUS_MANIFEST_SHA256=5e25393b382931836b48a77a085c536b133d545dc2a1254702442ea4c0f2ed73"
+            echo "SNDP_VERSION=v3.11.0"
+            echo "CNI_PLUGINS_VERSION=v1.0.1"
+            echo "CNI_PLUGINS_SHA256=5238fbb2767cbf6aae736ad97a7aa29167525dcd405196dfbc064672a730d3cf"
+            echo "DPDK_VERSION=24.11.3"
+            echo "DPDK_TARBALL_SHA256=d5ae4cfaef05d6aa491af643d61b83d840e53ced96f9c9f60fda986313ed84b2"
+            echo "MOCK_DRIVER_REPO=SchSeba/switchdev-mock-driver"
+            echo "MOCK_DRIVER_REF=9e2defa97c10a2504ccf9f5c0884336041ab8f3e"
+          } >> "$GITHUB_ENV"
+
+      - name: Run the QEMU functional suite
+        run: tests/qemu/run.sh
+
+      - name: Collect diagnostics
+        if: always()
+        run: |
+          sudo -n true 2>/dev/null || true
+          tests/qemu/collect.sh "$GITHUB_WORKSPACE/test-reports/qemu" || true
+          sudo chown -R "$(id -un)" test-reports || true
+
+      - name: Upload suite artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: qemu-e2e-results
+          path: test-reports/qemu/
+          if-no-files-found: warn
+
+      - name: Always tear down the VM
+        if: always()
+        run: tests/qemu/cleanup.sh
