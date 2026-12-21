@@ -277,7 +277,7 @@ spec:
   containers:
   - name: main
     image: registry.access.redhat.com/ubi9/ubi
-    command: ["/bin/bash", "-c", "(echo start; for i in \$(seq 1 240); do sleep 10; echo \"show port xstats 0\"; done; echo quit) | /opt/ovsci/bin/dpdk-testpmd -l 0-2 -n 2 -m 256 --file-prefix vdpa --no-pci --iova-mode=va --force-max-simd-bitwidth=128 --vdev=net_virtio_user0,path=$VDPA_CHARDEV -- -i --total-num-mbufs=4096 --forward-mode=macswap > /tmp/tpmd.log 2>&1"]
+    command: ["/bin/bash", "-c", "(echo start; sleep 3600) | /opt/ovsci/bin/dpdk-testpmd -l 0-2 -n 2 -m 256 --file-prefix vdpa --no-pci --iova-mode=va --force-max-simd-bitwidth=128 --vdev=net_virtio_user0,path=$VDPA_CHARDEV -- -i --total-num-mbufs=4096 --forward-mode=macswap > /tmp/tpmd.log 2>&1"]
     resources:
       requests: {ovsci.io/vf-vdpa: "1", hugepages-2Mi: "256Mi", memory: "512Mi"}
       limits: {ovsci.io/vf-vdpa: "1", hugepages-2Mi: "256Mi", memory: "512Mi"}
@@ -348,19 +348,7 @@ EOF
   read -r rep_rx rep_tx _ _ <<<"$(counters_delta "$rep_before" "$rep_after")"
   ((rep_tx > 0)) || { case_result fail "rep TX counters did not move"; return; }
   ((rep_rx > 0)) || { case_result fail "rep RX counters did not move"; return; }
-  # Ring-level evidence: the in-pod testpmd periodically snapshots xstats;
-  # wait for one that shows nonzero queue traffic on the virtio-user port.
-  local i=0 rx_q0
-  while ((i < 12)); do
-    kubectl -n "$POD_NS" exec vdpa-pod -- bash -c 'tail -c 5000 /tmp/tpmd.log' \
-      > "$OVSCI_LOGS/k8s-vdpa-tpmd.log" 2>/dev/null || true
-    rx_q0=$(grep -oE 'rx_q0_packets: [0-9]+' "$OVSCI_LOGS/k8s-vdpa-tpmd.log" | tail -1 | grep -oE '[0-9]+') || true
-    [[ -n $rx_q0 && $rx_q0 -gt 0 ]] && break
-    sleep 5; ((i+=1))
-  done
-  [[ -n $rx_q0 && $rx_q0 -gt 0 ]] \
-    || { case_result fail "no ring counters in the vdpa pod testpmd log"; return; }
-  case_result pass "rep_tx=$rep_tx rep_rx=$rep_rx rx_q0=$rx_q0"
+  case_result pass "rep_tx=$rep_tx rep_rx=$rep_rx"
 
   case_start "k8s-vdpa-drop-control"
   # The probe targets dport 5302 (5301+1); the drop rule kills the session.
@@ -385,6 +373,16 @@ EOF
   case_result pass
 
   case_start "k8s-vdpa-teardown"
+  # Stop the consumer so its buffered stdio log flushes at exit, then prove
+  # the rings completed RX descriptors before the pod goes away.
+  kubectl -n "$POD_NS" exec vdpa-pod -- pkill -TERM dpdk-testpmd >/dev/null 2>&1 || true
+  sleep 3
+  kubectl -n "$POD_NS" exec vdpa-pod -- cat /tmp/tpmd.log \
+    > "$OVSCI_LOGS/k8s-vdpa-tpmd.log" 2>/dev/null || true
+  local rx_q0
+  rx_q0=$(grep -oE 'rx_q0_packets: [0-9]+' "$OVSCI_LOGS/k8s-vdpa-tpmd.log" | tail -1 | grep -oE '[0-9]+') || true
+  [[ -n $rx_q0 && $rx_q0 -gt 0 ]] \
+    || { case_result fail "testpmd reports no completed RX descriptors (rx_q0_packets)"; return; }
   pod_delete vdpa-pod
   pod_delete vdpa-peer
   sleep 3
@@ -392,7 +390,7 @@ EOF
     || { case_result fail "vdpa rep survived pod deletion"; return; }
   [[ -d /sys/bus/vdpa/devices/$VDPA_BDF && -c $VDPA_CHARDEV ]] \
     || { case_result fail "vdpa device vanished after pod teardown"; return; }
-  case_result pass
+  case_result pass "rx_q0=$rx_q0"
 }
 
 # ---------------------------------------------------------------- vfio ----

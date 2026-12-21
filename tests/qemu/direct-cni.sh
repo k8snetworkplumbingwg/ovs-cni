@@ -614,16 +614,14 @@ EOF
     return
   fi
   probe_ok "$OVSCI_LOGS/vdpa-traffic.json" || { echo "quit" >&4; case_result fail "nonzero loss"; return; }
-  echo "show port xstats 0" >&4
-  sleep 1
-  cp /tmp/vdpa-testpmd.out "$OVSCI_LOGS/vdpa-testpmd-after.out"
+  # Rep counters move only when the rings exchange real frames both ways.
   local after rep_rx rep_tx
   after=$(ovs_port_counters "$rep_v")
   read -r rep_rx rep_tx _ _ <<<"$(counters_delta "$before" "$after")"
-  ((rep_tx > 0)) || { case_result fail "rep TX counters did not move"; return; }
-  ((rep_rx > 0)) || { case_result fail "rep RX counters did not move"; return; }
-  grep -q "rx_q0_packets" "$OVSCI_LOGS/vdpa-testpmd-after.out" \
-    || { case_result fail "no rx_q0_packets in the testpmd xstats"; return; }
+  ((rep_tx > 0)) || { echo "quit" >&4; case_result fail "rep TX counters did not move"; return; }
+  ((rep_rx > 0)) || { echo "quit" >&4; case_result fail "rep RX counters did not move"; return; }
+  # Ring-level evidence is asserted from the final testpmd output at
+  # cleanup: its stdio output only flushes when the process exits.
   case_result pass "rep_tx=$rep_tx rep_rx=$rep_rx"
 
   case_start "vdpa-drop-control"
@@ -651,12 +649,18 @@ EOF
   case_start "vdpa-traffic-cleanup"
   echo "stop" >&4; echo "quit" >&4
   wait "$TPMD_PID" 2>/dev/null || true
+  # The quit flushes testpmd's buffered stdio: the complete log now carries
+  # the ring counters.
   cp /tmp/vdpa-testpmd.out "$OVSCI_LOGS/vdpa-testpmd-final.out"
+  local rx_q0
+  rx_q0=$(grep -oE 'rx_q0_packets: [0-9]+' "$OVSCI_LOGS/vdpa-testpmd-final.out" | tail -1 | grep -oE '[0-9]+') || true
+  [[ -n $rx_q0 && $rx_q0 -gt 0 ]] \
+    || { case_result fail "testpmd reports no completed RX descriptors (rx_q0_packets)"; return; }
   cni_call DEL "$id-vdpa" "" net1 /tmp/conf-vdpat.json || true
   cni_call DEL "$id-peer" "" net1 /tmp/conf-vdpat-peer.json || true
   netns_del "$netnsA"; netns_del "$netnsB"
   ovs del-br "$br"
-  case_result pass
+  case_result pass "rx_q0=$rx_q0"
 }
 
 # ---------------------------------------------------------------- main ----
