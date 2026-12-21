@@ -647,10 +647,12 @@ EOF
   case_result pass
 
   case_start "vdpa-traffic-cleanup"
+  # Snapshot the ring counters, then stop and quit: the quit flushes
+  # testpmd's buffered stdio, so the complete log carries the xstats.
+  echo "show port xstats 0" >&4
+  sleep 1
   echo "stop" >&4; echo "quit" >&4
   wait "$TPMD_PID" 2>/dev/null || true
-  # The quit flushes testpmd's buffered stdio: the complete log now carries
-  # the ring counters.
   cp /tmp/vdpa-testpmd.out "$OVSCI_LOGS/vdpa-testpmd-final.out"
   local rx_q0
   rx_q0=$(grep -oE 'rx_q0_packets: [0-9]+' "$OVSCI_LOGS/vdpa-testpmd-final.out" | tail -1 | grep -oE '[0-9]+') || true
