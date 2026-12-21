@@ -134,7 +134,10 @@ build_candidate() {
 build_dpdk() {
   log "Building dpdk-testpmd $DPDK_VERSION in a CentOS Stream 9 container"
   local tarball="$STAGE/dpdk.tar.xz"
-  curl -sfL "https://fast.dpdk.org/releases/dpdk-$DPDK_VERSION.tar.xz" -o "$tarball"
+  if ! curl -sfL "https://static.dpdk.org/rel/dpdk-$DPDK_VERSION.tar.xz" -o "$tarball"; then
+    curl -sfL "https://fast.dpdk.org/releases/dpdk-$DPDK_VERSION.tar.xz" -o "$tarball" \
+      || die "could not download the DPDK tarball"
+  fi
   [[ $(sha256sum "$tarball" | cut -d' ' -f1) == "$DPDK_TARBALL_SHA256" ]] \
     || die "DPDK tarball digest mismatch"
   sudo -n podman pull quay.io/centos/centos:stream9 >/dev/null
