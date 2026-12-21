@@ -146,8 +146,8 @@ build_dpdk() {
     quay.io/centos/centos:stream9 \
     bash -c '
       set -euxo pipefail
-      dnf install -y gcc make git tar xz python3-pip ninja-build numactl-libs zlib-devel >/dev/null
-      pip3 install "meson==1.5.2"
+      dnf install -y gcc make tar xz python3-pip numactl-libs zlib-devel >/dev/null
+      pip3 install "meson==1.5.2" ninja
       cd /stage && tar -xJf dpdk.tar.xz
       cd dpdk-'"$DPDK_VERSION"'
       export PATH=/usr/local/bin:$PATH
