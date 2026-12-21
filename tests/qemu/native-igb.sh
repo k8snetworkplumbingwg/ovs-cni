@@ -30,6 +30,13 @@ for d in /sys/class/net/*; do
 done
 [[ -n $SIDECAR ]] || fail_case "sidecar NIC not found"
 ip link set dev "$SIDECAR" up
+# QEMU's global RX gate needs STATUS.LU and RCTL.EN, which the kernel igb
+# driver only sets once the PF netdev is administratively up: without this
+# the PF accepts no frames and routes nothing to the VF pools.
+PF_NET=$(find "$P/net" -mindepth 1 -maxdepth 1 -printf '%f\n' | head -1)
+[[ -n $PF_NET ]] || fail_case "PF netdev not found"
+ip link set dev "$PF_NET" up
+ip -o link show dev "$PF_NET" | tee -a "$OVSCI_LOGS/native-pf-state.txt"
 case_result pass
 
 case_start "native-igb-vf-vfio-group"
