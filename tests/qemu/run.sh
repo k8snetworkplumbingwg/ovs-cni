@@ -149,7 +149,7 @@ build_dpdk() {
       dnf install -y gcc make tar xz python3-pip numactl-libs zlib-devel >/dev/null
       pip3 install "meson==1.5.2" ninja
       cd /stage && tar -xJf dpdk.tar.xz
-      cd dpdk-'"$DPDK_VERSION"'
+      cd /stage/dpdk-*
       export PATH=/usr/local/bin:$PATH
       meson setup build --default-library=static --buildtype=release \
         -Denable_drivers=net/virtio,net/e1000 -Dtests=false -Dexamples= >/dev/null
