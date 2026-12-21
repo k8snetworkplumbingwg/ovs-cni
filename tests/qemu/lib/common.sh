@@ -281,5 +281,5 @@ tc_filter_packets() {
 # vf_mac <uplink> <vf-index>: the PF netlink VF MAC, via iproute2 JSON.
 vf_mac() {
   ip -j -d link show dev "$1" 2>/dev/null | \
-    jq -r --argjson vf "$2" '.[0].vfinfo_list[]? | select(.vf == $vf) | .mac' 2>/dev/null
+    jq -r --argjson vf "$2" '.[0].vfinfo_list[]? | select(.vf == $vf) | .address' 2>/dev/null
 }

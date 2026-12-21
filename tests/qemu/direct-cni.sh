@@ -572,11 +572,14 @@ EOF
   case_start "vdpa-traffic-consumer"
   # DPDK virtio-user over the allocated vhost-vdpa chardev reflects frames
   # with the Ethernet addresses swapped (macswap), so the kernel peer's raw
-  # frames come back addressed to the peer's own MAC.
+  # frames come back addressed to the peer's own MAC. VA IOVA mode is
+  # required: this kernel's vhost_vdpa binds the vDPA to the caller's mm, so
+  # the mock serves the rings as user VAs, while DPDK's default PA mode
+  # would program physical ring addresses the worker cannot read.
   rm -f /tmp/vdpa-testpmd.in
   mkfifo /tmp/vdpa-testpmd.in
   /opt/ovsci/bin/dpdk-testpmd -l 0-2 -n 2 -m 256 --file-prefix vdpa --no-pci \
-    --force-max-simd-bitwidth=128 \
+    --iova-mode=va --force-max-simd-bitwidth=128 \
     --vdev="net_virtio_user0,path=$VDPA_CHARDEV" \
     -- -i --total-num-mbufs=8192 --forward-mode=macswap < /tmp/vdpa-testpmd.in \
     > /tmp/vdpa-testpmd.out 2>&1 &
