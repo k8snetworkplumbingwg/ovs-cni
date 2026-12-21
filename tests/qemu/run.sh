@@ -146,13 +146,14 @@ build_dpdk() {
     quay.io/centos/centos:stream9 \
     bash -c '
       set -euxo pipefail
-      dnf install -y gcc make tar xz python3-pip numactl-libs zlib-devel >/dev/null
-      pip3 install "meson==1.5.2" ninja
+      dnf install -y gcc make tar xz python3-pip zlib-devel >/dev/null
+      pip3 install "meson==1.5.2" ninja pyelftools
       cd /stage && tar -xJf dpdk.tar.xz
       cd /stage/dpdk-*
       export PATH=/usr/local/bin:$PATH
       meson setup build --default-library=static --buildtype=release \
-        -Denable_drivers=net/virtio,net/e1000 -Dtests=false -Dexamples= >/dev/null
+        -Denable_drivers=net/virtio,net/e1000 -Dtests=false -Dexamples= \
+        -Dmax_numa_nodes=1
       ninja -C build app/dpdk-testpmd
       cp build/app/dpdk-testpmd /stage/bin/dpdk-testpmd
     '
