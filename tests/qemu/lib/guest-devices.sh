@@ -66,9 +66,20 @@ modprobe igbvf || true
 # ------------------------------------------------------------------- VFs ----
 printf '1\n' > "$P/sriov_drivers_autoprobe"
 printf '%s\n' "$NUM_VFS" > "$P/sriov_numvfs" || fail "VF creation failed"
+# VF driver binding can lag VF creation (module autoload plus probe); wait
+# for every VF to be owned by the mock before touching the topology.
+wait_vf_mock() {
+  local vf=$1 i=0
+  while ((i < 30)); do
+    [[ $(basename "$(readlink -f "$vf/driver" 2>/dev/null)" 2>/dev/null) == mock_smartnic_vf ]] && return 0
+    sleep 1; ((i+=1))
+  done
+  return 1
+}
 for ((i = 0; i < NUM_VFS; i++)); do
   vf=$(readlink -f "$P/virtfn$i"); bdf=${vf##*/}
   [[ $(cat "$vf/device") == 0x10ca ]] || fail "unexpected VF identity $bdf"
+  wait_vf_mock "$vf" || fail "VF $bdf did not bind to mock_smartnic_vf"
   [[ $(basename "$(readlink -f "$vf/driver")") == mock_smartnic_vf ]] \
     || fail "VF $bdf did not bind to mock_smartnic_vf"
 done

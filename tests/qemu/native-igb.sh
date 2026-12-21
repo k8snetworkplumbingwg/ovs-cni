@@ -43,9 +43,16 @@ case_start "native-igb-vf-vfio-group"
 printf '1\n' > "$P/sriov_drivers_autoprobe"
 printf '1\n' > "$P/sriov_numvfs" || fail_case "VF creation failed"
 VF=$(readlink -f "$P/virtfn0"); VF_BDF=${VF##*/}
-VF_MAC=$(cat "/sys/class/net/$(basename "$(find "$VF/net" -mindepth 1 -maxdepth 1 -printf '%f\n' | head -1)")/address")
+# The igbvf probe (mailbox round trips to the PF) can lag VF creation.
+i=0 vfnet=""
+while ((i < 30)); do
+  vfnet=$(find "$VF/net" -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null | head -1)
+  [[ -n $vfnet ]] && break
+  sleep 1; ((i+=1))
+done
+[[ -n $vfnet ]] || fail_case "VF netdev did not appear (igbvf not bound)"
+VF_MAC=$(cat "/sys/class/net/$vfnet/address")
 # Unbind the kernel VF driver and bind vfio-pci on a viable IOMMU group.
-[[ $(basename "$(readlink -f "$VF/driver")") == igbvf ]] || true
 printf '%s\n' "$VF_BDF" > "$VF/driver/unbind" 2>/dev/null || true
 modprobe -r igbvf 2>/dev/null || true
 printf '%s\n' vfio-pci > "$VF/driver_override"
