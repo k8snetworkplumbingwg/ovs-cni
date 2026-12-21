@@ -94,6 +94,13 @@ host_setup() {
   sudo chmod 600 /root/.ssh/id_rsa
   kcli version
   sudo -n kcli list host >/dev/null || die "kcli cannot reach libvirt"
+  # ubuntu-latest usually ships kubectl; fall back to the pinned binary.
+  if ! command -v kubectl >/dev/null; then
+    sudo curl -sfL "https://dl.k8s.io/release/v${K8S_VERSION#v}/bin/linux/amd64/kubectl" \
+      -o /usr/local/bin/kubectl
+    sudo chmod 755 /usr/local/bin/kubectl
+  fi
+  kubectl version --client=true 2>/dev/null | head -1 || true
 
   {
     echo "host: $(uname -a)"
@@ -243,10 +250,12 @@ guest_prepare() {
 set -euxo pipefail
 # Kernel args: Intel guest IOMMU for the VFIO lane and pci=realloc for igb.
 grubby --update-kernel=DEFAULT --args="intel_iommu=on iommu=pt pci=realloc"
-# Build deps and OVS for the RUNNING kernel; no kernel upgrade.
-dnf install -y gcc make elfutils-libelf-devel "kernel-devel-$(uname -r)" \
+# Build deps and OVS for the RUNNING kernel; no kernel upgrade. numactl-libs
+# and zlib are the dynamic dependencies of the static DPDK consumer build.
+dnf install -y gcc make elfutils-libelf-devel numactl-libs zlib \
+  "kernel-devel-$(uname -r)" \
   iproute ethtool pciutils kmod jq python3 rsync tar gzip which iputils tcpdump \
-  kernel-modules-extra 2>/dev/null || dnf install -y gcc make elfutils-libelf-devel "kernel-devel-$(uname -r)"
+  kernel-modules-extra 2>/dev/null || dnf install -y gcc make elfutils-libelf-devel numactl-libs zlib "kernel-devel-$(uname -r)"
 dnf install -y centos-release-nfv-openvswitch || true
 dnf install -y openvswitch3.5 2>/dev/null || dnf install -y openvswitch
 systemctl enable --now openvswitch
