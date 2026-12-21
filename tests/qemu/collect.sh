@@ -20,6 +20,10 @@ log "runner-side state"
   sudo -n kcli info "$VM" 2>/dev/null || true
 } > "$ART/runner/host-state.txt" 2>&1 || true
 sudo -n journalctl -u libvirtd --no-pager -n 200 > "$ART/runner/libvirtd.log" 2>/dev/null || true
+# QEMU console output of the guest: boot messages, cloud-init and kubeadm
+# progress all land here, which makes a stuck cluster create diagnosable.
+sudo -n cat "/var/log/libvirt/qemu/${VM}.log" > "$ART/runner/qemu-console.log" 2>/dev/null \
+  || sudo -n find /var/log/libvirt/qemu -name "*.log" -exec cp {} "$ART/runner/" \; 2>/dev/null || true
 for n in "${CLUSTER_NAME}-mgmt" "${CLUSTER_NAME}-wire"; do
   sudo -n virsh net-dumpxml "$n" > "$ART/runner/net-$n.xml" 2>/dev/null || true
 done

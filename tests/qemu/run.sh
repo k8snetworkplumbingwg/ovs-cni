@@ -23,8 +23,7 @@ mkdir -p "$OVSCI_ARTIFACTS"
 : "${SNDP_VERSION:=v3.11.0}"
 : "${CNI_PLUGINS_VERSION:=v1.0.1}"
 : "${CNI_PLUGINS_SHA256:=5238fbb2767cbf6aae736ad97a7aa29167525dcd405196dfbc064672a730d3cf}"
-: "${DPDK_VERSION:=24.11.3}"
-: "${DPDK_TARBALL_SHA256:=d5ae4cfaef05d6aa491af643d61b83d840e53ced96f9c9f60fda986313ed84b2}"
+: "${DPDK_IMAGE:=quay.io/schseba/dpdk:latest}"
 : "${MOCK_DRIVER_REPO:=SchSeba/switchdev-mock-driver}"
 : "${MOCK_DRIVER_REF:=9e2defa97c10a2504ccf9f5c0884336041ab8f3e}"
 : "${CLUSTER_NAME:=ovsci}"
@@ -128,36 +127,18 @@ build_candidate() {
   cat "$OVSCI_ARTIFACTS/candidate-build.txt"
 }
 
-# Static dpdk-testpmd built inside a CentOS Stream 9 container so the binary
-# matches the guest glibc. Consumers: virtio-user over vhost-vdpa (vDPA lane)
-# and the igb_vf PMD over VFIO (native proof and one-wire lane).
-build_dpdk() {
-  log "Building dpdk-testpmd $DPDK_VERSION in a CentOS Stream 9 container"
-  local tarball="$STAGE/dpdk.tar.xz"
-  if ! curl -sfL "https://static.dpdk.org/rel/dpdk-$DPDK_VERSION.tar.xz" -o "$tarball"; then
-    curl -sfL "https://fast.dpdk.org/releases/dpdk-$DPDK_VERSION.tar.xz" -o "$tarball" \
-      || die "could not download the DPDK tarball"
-  fi
-  [[ $(sha256sum "$tarball" | cut -d' ' -f1) == "$DPDK_TARBALL_SHA256" ]] \
-    || die "DPDK tarball digest mismatch"
-  sudo -n podman pull quay.io/centos/centos:stream9 >/dev/null
-  sudo -n podman run --rm \
-    -v "$STAGE":/stage:Z \
-    quay.io/centos/centos:stream9 \
-    bash -c '
-      set -euxo pipefail
-      dnf install -y gcc make tar xz python3-pip zlib-devel >/dev/null
-      pip3 install "meson==1.5.2" ninja pyelftools
-      cd /stage && tar -xJf dpdk.tar.xz
-      cd /stage/dpdk-*
-      export PATH=/usr/local/bin:$PATH
-      meson setup build --default-library=static --buildtype=release \
-        -Denable_drivers=net/virtio,net/e1000 -Dtests=false -Dexamples= \
-        -Dmax_numa_nodes=1
-      ninja -C build app/dpdk-testpmd
-      cp build/app/dpdk-testpmd /stage/bin/dpdk-testpmd
-    '
-  [[ -x "$STAGE/bin/dpdk-testpmd" ]] || die "dpdk-testpmd was not produced"
+# The DPDK consumer (dpdk-testpmd) comes from the prebuilt $DPDK_IMAGE: a
+# static testpmd carrying the virtio-user and igb_vf PMDs the vDPA and VFIO
+# lanes need. The resolved digest is recorded per run.
+fetch_dpdk() {
+  log "Fetching dpdk-testpmd from $DPDK_IMAGE"
+  sudo -n podman pull "$DPDK_IMAGE" >/dev/null
+  local digest
+  digest=$(sudo -n podman inspect --format '{{.Digest}}' "$DPDK_IMAGE")
+  echo "dpdk_image=$DPDK_IMAGE digest=$digest" | tee -a "$OVSCI_ARTIFACTS/candidate-build.txt"
+  sudo -n podman run --rm -v "$STAGE":/stage:Z "$DPDK_IMAGE" \
+    cp /usr/local/bin/dpdk-testpmd /stage/bin/dpdk-testpmd
+  [[ -x "$STAGE/bin/dpdk-testpmd" ]] || die "dpdk-testpmd was not extracted"
   sha256sum "$STAGE/bin/dpdk-testpmd" | tee -a "$OVSCI_ARTIFACTS/candidate-build.txt"
 }
 
@@ -235,8 +216,8 @@ vmrules:
           noconf: true
 EOF
 
-  log "Creating the cluster"
-  sudo -n kcli create cluster generic --paramfile "$STAGE/plan.yaml" "$CLUSTER_NAME"
+  log "Creating the cluster (output streams with PYTHONUNBUFFERED)"
+  sudo -n env PYTHONUNBUFFERED=1 kcli create cluster generic --paramfile "$STAGE/plan.yaml" "$CLUSTER_NAME"
   export KUBECONFIG="$STAGE/kubeconfig"
   sudo cp "/root/.kcli/clusters/$CLUSTER_NAME/auth/kubeconfig" "$STAGE/kubeconfig" 2>/dev/null \
     || sudo cp "$HOME/.kcli/clusters/$CLUSTER_NAME/auth/kubeconfig" "$STAGE/kubeconfig"
@@ -352,7 +333,7 @@ main() {
   mkdir -p "$STAGE/bin"
   host_setup
   build_candidate
-  build_dpdk
+  fetch_dpdk
   fetch_fixtures
   vm_create
   guest_prepare

@@ -65,5 +65,6 @@ and building out of tree; the suite itself requires the hosted runner (KVM).
 
 All versions live in `.github/workflows/qemu-e2e.yaml` and are recorded in
 the `candidate-build.txt` artifact: CentOS Stream 9 image digest, kcli,
-Kubernetes, Multus v4.3.2, device plugin v3.11.0, CNI plugins v1.0.1, DPDK
-24.11.3 and the mock driver commit.
+Kubernetes, Multus v4.3.2, device plugin v3.11.0, CNI plugins v1.0.1, the
+DPDK consumer image (`quay.io/schseba/dpdk:latest`, digest resolved per run)
+and the mock driver commit.
