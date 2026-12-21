@@ -46,7 +46,8 @@ VF=$(readlink -f "$P/virtfn0"); VF_BDF=${VF##*/}
 # The igbvf probe (mailbox round trips to the PF) can lag VF creation.
 i=0 vfnet=""
 while ((i < 30)); do
-  vfnet=$(find "$VF/net" -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null | head -1)
+  # pipefail: a missing net dir makes find fail, so guard the substitution.
+  vfnet=$(find "$VF/net" -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null | head -1) || true
   [[ -n $vfnet ]] && break
   sleep 1; ((i+=1))
 done
@@ -81,8 +82,8 @@ sleep 3
 if ! grep -q "Press enter" /tmp/native-testpmd.out; then
   echo "start" >&3; sleep 3
 fi
-PORT_MAC=$(grep -oE 'MAC (address)?: ([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}' /tmp/native-testpmd.out | grep -oE '([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}' | head -1)
-[[ -z $PORT_MAC ]] && PORT_MAC=$(grep -oE '([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}' /tmp/native-testpmd.out | head -1)
+PORT_MAC=$(grep -oE 'MAC (address)?: ([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}' /tmp/native-testpmd.out | grep -oE '([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}' | head -1) || true
+[[ -z $PORT_MAC ]] && PORT_MAC=$(grep -oE '([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}' /tmp/native-testpmd.out | head -1) || true
 echo "testpmd port mac: $PORT_MAC (igbvf netdev said: $VF_MAC)"
 [[ -n $PORT_MAC ]] || { echo "quit" >&3; fail_case "testpmd did not report a port MAC"; }
 grep -qiE "EAL.*error|PMD.*error|Fail" /tmp/native-testpmd.out && echo "note: testpmd errors present" || true
@@ -106,7 +107,7 @@ echo "stop" >&3
 echo "quit" >&3
 wait "$TPMD_PID" 2>/dev/null || true
 cp /tmp/native-testpmd.out "$OVSCI_LOGS/native-testpmd-after.out"
-RX_PKTS=$(grep -A2 'rx_packets' "$OVSCI_LOGS/native-testpmd-after.out" | head -3 | grep -oE '[0-9]+' | head -1)
+RX_PKTS=$(grep -A2 'rx_packets' "$OVSCI_LOGS/native-testpmd-after.out" | head -3 | grep -oE '[0-9]+' | head -1) || true
 echo "testpmd rx_packets=$RX_PKTS"
 case_result pass "rx_packets=$RX_PKTS"
 
