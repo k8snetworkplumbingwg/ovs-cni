@@ -21,3 +21,6 @@ cluster/multus-daemonset.yml
 
 # makefile GOPATH
 .gopath/
+
+# qemu e2e artifacts
+test-reports/

@@ -72,7 +72,7 @@ veth_basic() {
   case_result pass
 
   case_start "veth-drop-control"
-  ovs_drop_rule "$br" "$host_a" "$port"
+  ovs_drop_rule "$br" "$port"
   if traffic_exchange "$netnsA" net1 "${ip_a%/*}" "$netnsB" net1 "$ip_b" "$port" 5; then
     ovs_del_drop_rule "$br" "$port"
     case_result fail "traffic passed through an explicit OVS drop rule"
@@ -357,7 +357,7 @@ kernel_vf_offload() {
   hits_before=$(mock_stat "$PF_BDF" offload_hits)
   tc_before=$(tc_filter_packets "$vf0_rep")
   # An exact UDP flow with output to the peer rep is programmed by OVS.
-  ovs add-flow "$br" "table=0,udp,nw_src=$ip_a,nw_dst=$ip_b,tp_dst=4501,actions=output:$vf1_rep"
+  timeout 10 ovs-ofctl add-flow "$br" "table=0,udp,nw_src=$ip_a,nw_dst=$ip_b,tp_dst=4501,actions=output:$vf1_rep"
   traffic_exchange "$netnsA" net1 "$ip_a" "$netnsB" net1 "$ip_b" 4501 15 \
     || { case_result fail "offloaded traffic failed"; return; }
   sleep 2
@@ -620,7 +620,7 @@ EOF
   case_start "vdpa-drop-control"
   # An OVS drop rule kills the session through the selected representor.
   cni_call ADD "$id-vdpa" "/run/netns/$netnsA" net1 /tmp/conf-vdpat.json || true
-  ovs_drop_rule "$br" "$rep_v" 4602
+  ovs_drop_rule "$br" 4602
   ip -n "$netnsB" neigh replace 10.106.0.99 lladdr "$mac" dev net1
   rm -f /tmp/vdpa-testpmd2.in; mkfifo /tmp/vdpa-testpmd2.in
   /opt/ovsci/bin/dpdk-testpmd -l 0-2 -n 2 -m 256 --file-prefix vdpa2 --no-pci \

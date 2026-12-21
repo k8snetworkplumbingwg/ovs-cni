@@ -371,7 +371,7 @@ EOF
   case_result pass
 
   case_start "k8s-vdpa-drop-control"
-  ovs_drop_rule "$BR" "$rep" 5302
+  ovs_drop_rule "$BR" 5302
   kubectl -n "$POD_NS" exec veth-b3 -- python3 /testdata/packet-echo.py \
     --target 10.201.0.99 --port 5302 --count 3 > "$OVSCI_LOGS/k8s-vdpa-drop.log" 2>&1 \
     && { ovs_del_drop_rule "$BR" 5302; case_result fail "traffic passed a drop rule"; return; }

@@ -179,13 +179,13 @@ ovs_ofport() {
 }
 
 ovs_drop_rule() {
-  local bridge=$1 port=$2 dl_udp_port=$3
-  ovs add-flow "$bridge" "table=0,udp,tp_dst=$dl_udp_port,actions=drop"
+  local bridge=$1 dl_udp_port=$2
+  timeout 10 ovs-ofctl add-flow "$bridge" "table=0,udp,tp_dst=$dl_udp_port,actions=drop"
 }
 
 ovs_del_drop_rule() {
   local bridge=$1 dl_udp_port=$2
-  ovs --if-exists del-flows "$bridge" "udp,tp_dst=$dl_udp_port" >/dev/null 2>&1 || true
+  timeout 10 ovs-ofctl --if-exists del-flows "$bridge" "udp,tp_dst=$dl_udp_port"
 }
 
 # --------------------------------------------------------------- traffic ----
