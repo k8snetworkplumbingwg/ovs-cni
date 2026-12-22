@@ -214,6 +214,12 @@ machine: q35
 engine: crio
 sdn: flannel
 autolabeller: false
+# The bootstrap would otherwise deploy multus from master, and replacing a
+# running multus pod on this single node deadlocks (kubelet needs the very
+# CNI server being terminated to finish the sandbox teardown). Let the
+# pinned v4.3.2 DaemonSet in kubernetes-deploy.sh be the first and only
+# multus: it rolls out cleanly onto flannel-only networking.
+multus: false
 # Adds the QEMU intel-iommu device (with intremap, caching-mode and split
 # ioapic). QEMU's intel-iommu translates every emulated PCI device on the
 # bus, which is what gives the igb PF/VFs viable per-device guest IOMMU
