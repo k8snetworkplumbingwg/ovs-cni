@@ -280,7 +280,7 @@ spec:
   containers:
   - name: main
     image: registry.access.redhat.com/ubi9/ubi
-    command: ["/bin/bash", "-c", "export LD_LIBRARY_PATH=/opt/ovsci/bin; (echo start; for i in \$(seq 1 720); do sleep 5; echo \"show port xstats 0\"; done) | /opt/ovsci/bin/dpdk-testpmd -l 0-2 -n 2 -m 256 --file-prefix vdpa --no-pci --iova-mode=va --force-max-simd-bitwidth=128 --vdev=net_virtio_user0,path=$VDPA_CHARDEV -- -i --total-num-mbufs=4096 --forward-mode=macswap > /tmp/tpmd.log 2>&1"]
+    command: ["/bin/bash", "-c", "export LD_LIBRARY_PATH=/opt/ovsci/bin; (echo start; for i in \$(seq 1 720); do sleep 5; echo \"show port xstats 0\"; done) | script -qefc \"/opt/ovsci/bin/dpdk-testpmd -l 0-2 -n 2 -m 256 --file-prefix vdpa --no-pci --iova-mode=va --force-max-simd-bitwidth=128 --vdev=net_virtio_user0,path=$VDPA_CHARDEV -- -i --total-num-mbufs=4096 --forward-mode=macswap\" /dev/null > /tmp/tpmd.log 2>&1"]
     resources:
       requests: {ovsci.io/vf-vdpa: "1", hugepages-2Mi: "256Mi", memory: "512Mi"}
       limits: {ovsci.io/vf-vdpa: "1", hugepages-2Mi: "256Mi", memory: "512Mi"}
@@ -451,11 +451,12 @@ EOF
     || { case_result fail "vfio device nodes not delivered"; return; }
   kubectl -n "$POD_NS" exec vfio-pod -- ip link show net1 >/dev/null 2>&1 \
     && { case_result fail "net1 exists in the vfio pod"; return; }
-  # The workload can actually open the group.
+  # The workload can actually open the group: DPDK probes the VF through
+  # VFIO and configures its port.
   kubectl -n "$POD_NS" exec vfio-pod -- bash -c \
     "export LD_LIBRARY_PATH=/opt/ovsci/bin; ulimit -Hl unlimited 2>/dev/null; ulimit -l unlimited; '/opt/ovsci/bin/dpdk-testpmd' -l 0-1 -n 2 -m 128 --file-prefix probe --force-max-simd-bitwidth=128 -a $vfio_bdf -- --total-num-mbufs=2048 -i <<< quit" \
     > "$OVSCI_LOGS/k8s-vfio-open.log" 2>&1 \
-    && grep -q "Press enter" "$OVSCI_LOGS/k8s-vfio-open.log" \
+    && grep -q "Configuring Port 0" "$OVSCI_LOGS/k8s-vfio-open.log" \
     || { case_result fail "DPDK could not open the vfio group (see k8s-vfio-open.log)"; return; }
   case_result pass "bdf=$vfio_bdf group=$group"
 
