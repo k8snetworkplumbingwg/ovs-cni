@@ -70,14 +70,17 @@ mode_on kernel-vf && want[vf-kernel]=$(jq -r '[.vfs[] | select(.role=="kernel")]
 mode_on vfio && want[vf-vfio]=$(jq -r '[.vfs[] | select(.role=="vfio")] | length' /tmp/ovsci-facts.json)
 mode_on vdpa && want[vf-vdpa]=$(jq -r '[.vfs[] | select(.role=="vdpa")] | length' /tmp/ovsci-facts.json)
 for i in $(seq 1 60); do
-  out=$(kubectl get node "$NODE" -o json | jq -r '.status.allocatable["ovsci.io/vf-kernel"] // "0", .status.allocatable["ovsci.io/vf-vfio"] // "0", .status.allocatable["ovsci.io/vf-vdpa"] // "0"')
+  # One line: read only consumes a single line, so keep k/f/v space-joined.
+  out=$(kubectl get node "$NODE" -o json | jq -r '[.status.allocatable["ovsci.io/vf-kernel"] // "0",
+                                                    .status.allocatable["ovsci.io/vf-vfio"] // "0",
+                                                    .status.allocatable["ovsci.io/vf-vdpa"] // "0"] | join(" ")')
   read -r k f v <<<"$out"
   ok=true
   [[ ${want[vf-kernel]:-x} == x || ${want[vf-kernel]} == "$k" ]] || ok=false
   [[ ${want[vf-vfio]:-x} == x || ${want[vf-vfio]} == "$f" ]] || ok=false
   [[ ${want[vf-vdpa]:-x} == x || ${want[vf-vdpa]} == "$v" ]] || ok=false
   if $ok; then
-    log "allocatable: $out (wanted: $(printf '%s=%s ' "${!want[@]}" "${want[@]}"))"
+    log "allocatable: $out (wanted: $(for key in "${!want[@]}"; do printf '%s=%s ' "$key" "${want[$key]}"; done))"
     break
   fi
   sleep 5
