@@ -1,0 +1,106 @@
+# Vendored from k8snetworkplumbingwg/sriov-network-device-plugin v3.11.0
+# deployments/sriovdp-daemonset.yaml with four fixture changes:
+#   - the image tag is pinned to v3.11.0 (upstream ships :latest)
+#   - --resource-prefix=ovsci.io (short DNS-based fixture prefix)
+#   - discovery-visible device paths instead of a blanket host /dev mount:
+#     mounting the whole host /dev breaks CRI-O container creation (it
+#     shadows the container's own /dev/termination-log), so bind the /dev/vfio
+#     directory and the fixture's vhost-vdpa character device (path templated
+#     as __VDPA_CHARDEV__ by kubernetes-deploy.sh, FileOrCreate so a lane
+#     without the device still schedules)
+# The stock sriovdp-config ConfigMap (key config.json at /etc/pcidp) is
+# rendered by kubernetes-deploy.sh.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sriov-device-plugin
+  namespace: kube-system
+
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: kube-sriov-device-plugin
+  namespace: kube-system
+  labels:
+    tier: node
+    app: sriovdp
+spec:
+  selector:
+    matchLabels:
+      name: sriov-device-plugin
+  template:
+    metadata:
+      labels:
+        name: sriov-device-plugin
+        tier: node
+        app: sriovdp
+    spec:
+      hostNetwork: true
+      serviceAccountName: sriov-device-plugin
+      containers:
+      - name: kube-sriovdp
+        image: ghcr.io/k8snetworkplumbingwg/sriov-network-device-plugin:v3.11.0
+        imagePullPolicy: IfNotPresent
+        args:
+        - --log-dir=sriovdp
+        - --log-level=10
+        - --resource-prefix=ovsci.io
+        - --config-file=/etc/pcidp/config.json
+        securityContext:
+          privileged: true
+        resources:
+          requests:
+            cpu: "250m"
+            memory: "40Mi"
+          limits:
+            cpu: 1
+            memory: "200Mi"
+        volumeMounts:
+        - name: devicesock
+          mountPath: /var/lib/kubelet/device-plugins
+          readOnly: false
+        - name: plugins-registry
+          mountPath: /var/lib/kubelet/plugins_registry
+          readOnly: false
+        - name: log
+          mountPath: /var/log
+        - name: config-volume
+          mountPath: /etc/pcidp
+        - name: device-info
+          mountPath: /var/run/k8s.cni.cncf.io/devinfo/dp
+        - name: dev-vfio
+          mountPath: /dev/vfio
+          readOnly: true
+        - name: dev-vdpa
+          mountPath: __VDPA_CHARDEV__
+          readOnly: true
+      volumes:
+        - name: devicesock
+          hostPath:
+            path: /var/lib/kubelet/device-plugins
+        - name: plugins-registry
+          hostPath:
+            path: /var/lib/kubelet/plugins_registry
+        - name: log
+          hostPath:
+            path: /var/log
+        - name: device-info
+          hostPath:
+            path: /var/run/k8s.cni.cncf.io/devinfo/dp
+            type: DirectoryOrCreate
+        - name: config-volume
+          configMap:
+            name: sriovdp-config
+            items:
+            - key: config.json
+              path: config.json
+        - name: dev-vfio
+          hostPath:
+            path: /dev/vfio
+            type: DirectoryOrCreate
+        - name: dev-vdpa
+          hostPath:
+            path: __VDPA_CHARDEV__
+            type: CharDevice
