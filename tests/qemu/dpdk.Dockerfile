@@ -23,7 +23,7 @@ RUN dnf install -y --setopt=install_weak_deps=false \
 
 ARG DPDK_VERSION=24.11.3
 ARG DPDK_SHA256=d5ae4cfaef05d6aa491af643d61b83d840e53ced96f9c9f60fda986313ed84b2
-RUN curl -fsSLO "https://static.dpdk.org/dpdk-${DPDK_VERSION}.tar.xz" \
+RUN curl -fsSLO "https://static.dpdk.org/rel/dpdk-${DPDK_VERSION}.tar.xz" \
     && echo "${DPDK_SHA256}  dpdk-${DPDK_VERSION}.tar.xz" | sha256sum -c - \
     && tar -xJf "dpdk-${DPDK_VERSION}.tar.xz" \
     # The static.dpdk.org tarball of a stable release extracts as
