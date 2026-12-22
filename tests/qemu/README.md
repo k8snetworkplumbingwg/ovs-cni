@@ -38,8 +38,16 @@ counting IPAM fixture that records IPAM invocations.
 ## Layout
 
 - `run.sh` — runner-side orchestration: host bootstrap, candidate build,
-  prebuilt DPDK consumer extraction, VM/cluster bring-up, staging, phase
-  execution.
+  DPDK consumer staging, VM/cluster bring-up, staging, phase execution.
+- `dpdk.Dockerfile` — builds the portable DPDK 24.11.3 consumer image
+  (`-Dmachine=default` baseline ISA, virtio + e1000 PMDs only); the
+  workflow's `dpdk-image` lane builds it and hands the binary to the suite
+  job, so the test lane pays no build time. When the image moves to a
+  registry, switching the suite over is the `DPDK_IMAGE` default in the
+  workflow (and dropping the build lane).
+- `dpdk-preflight.py` — build-lane check that the binary carries no
+  AVX-512 code (the runner fleet is heterogeneous; a native-march build
+  SIGILLs during pre-main construction on non-AVX-512 hosts).
 - `native-igb.sh` — guest: the native QEMU igb VF queue proof (runs before
   the mock driver binds the PF).
 - `lib/guest-devices.sh` — guest: builds and binds the mock driver, creates
@@ -67,6 +75,9 @@ and building out of tree; the suite itself requires the hosted runner (KVM).
 
 All versions live in `.github/workflows/qemu-e2e.yaml` and are recorded per
 run in the artifacts: `pins.txt` (CentOS Stream 9 image digest, kcli,
-Kubernetes, Multus, device plugin, CNI plugins, DPDK consumer image, mock
-driver commit) and `candidate-build.txt` (source revision, binary digests,
-resolved DPDK image digest, fetched-fixture digests).
+Kubernetes, Multus, device plugin, CNI plugins, DPDK consumer source,
+mock driver commit) and `candidate-build.txt` (source revision, binary
+digests, the DPDK Dockerfile digest and the built dpdk-testpmd sha256).
+The DPDK consumer is built in-run by the `dpdk-image` lane from
+`dpdk.Dockerfile`: pinned DPDK 24.11.3 tarball, baseline
+`cpu_instruction_set` for portability across the mixed runner fleet.

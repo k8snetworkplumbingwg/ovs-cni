@@ -7,6 +7,10 @@ on:
         description: 'Comma-separated modes to run (veth,kernel-vf,vfio,vdpa,native-igb)'
         required: false
         default: ''
+      dpdk_image:
+        description: 'DPDK consumer image ref (default: build from the dpdk-image lane)'
+        required: false
+        default: 'build-lane'
       keep_vm:
         description: 'Skip teardown for debugging'
         required: false
@@ -20,17 +24,65 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  dpdk-image:
+    name: Build portable DPDK consumer
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v7
+
+      - name: Build the image and export dpdk-testpmd
+        run: |
+          sudo -n podman build -f tests/qemu/dpdk.Dockerfile -t dpdk-ci:in-run tests/qemu
+          sudo -n podman run --rm -v "$PWD":/out:Z dpdk-ci:in-run \
+            cp /usr/local/bin/dpdk-testpmd /out/
+          sudo chown "$(id -un)" dpdk-testpmd
+          chmod +x dpdk-testpmd
+          # Dynamic preflight on the runner: full EAL init (the pre-main
+          # constructor path that SIGILLs on an unportable build).
+          echo quit | ./dpdk-testpmd --no-pci -- -i >/dev/null
+
+      - name: Preflight the binary against AVX-512 code
+        run: |
+          readelf -n dpdk-testpmd | grep -A1 'ISA needed' || true
+          pip install --quiet --break-system-packages capstone pyelftools
+          python3 tests/qemu/dpdk-preflight.py dpdk-testpmd
+
+      - name: Upload the binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: dpdk-testpmd
+          path: dpdk-testpmd
+
   qemu-e2e:
     name: QEMU VM functional suite
     runs-on: ubuntu-latest
+    needs: dpdk-image
     timeout-minutes: 150
     env:
       CLUSTER_NAME: ovsci
       MODES: ${{ github.event.inputs.modes || 'veth,kernel-vf,vfio,vdpa,native-igb' }}
       KEEP_VM: ${{ github.event.inputs.keep_vm || 'false' }}
+      # The DPDK consumer source. 'build-lane' takes the binary built by the
+      # dpdk-image job in this run; any other value is an image ref the
+      # suite pulls and extracts /usr/local/bin/dpdk-testpmd from (the
+      # owner's planned registry switch is a one-line default change and
+      # dropping the dpdk-image lane + needs below).
+      DPDK_IMAGE: ${{ github.event.inputs.dpdk_image || 'build-lane' }}
+      DPDK_BIN: ${{ github.workspace }}/dpdk-bin/dpdk-testpmd
     steps:
       - name: Check out the repo
         uses: actions/checkout@v7
+
+      - name: Take the DPDK binary from the build lane
+        uses: actions/download-artifact@v7
+        with:
+          name: dpdk-testpmd
+          path: ${{ github.workspace }}/dpdk-bin
+
+      - name: Make the DPDK binary executable
+        run: chmod +x "$DPDK_BIN"
 
       # Every pin below is a default that tests/qemu/run.sh also accepts from
       # its environment; each run records the digests it actually used.
@@ -47,7 +99,6 @@ jobs:
             echo "SNDP_VERSION=v3.11.0"
             echo "CNI_PLUGINS_VERSION=v1.0.1"
             echo "CNI_PLUGINS_SHA256=5238fbb2767cbf6aae736ad97a7aa29167525dcd405196dfbc064672a730d3cf"
-            echo "DPDK_IMAGE=quay.io/schseba/dpdk:latest"
             echo "MOCK_DRIVER_REPO=SchSeba/switchdev-mock-driver"
             echo "MOCK_DRIVER_REF=9e2defa97c10a2504ccf9f5c0884336041ab8f3e"
           } >> "$GITHUB_ENV"

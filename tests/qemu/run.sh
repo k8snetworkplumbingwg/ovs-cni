@@ -23,7 +23,8 @@ mkdir -p "$OVSCI_ARTIFACTS"
 : "${SNDP_VERSION:=v3.11.0}"
 : "${CNI_PLUGINS_VERSION:=v1.0.1}"
 : "${CNI_PLUGINS_SHA256:=5238fbb2767cbf6aae736ad97a7aa29167525dcd405196dfbc064672a730d3cf}"
-: "${DPDK_IMAGE:=quay.io/schseba/dpdk:latest}"
+: "${DPDK_IMAGE:=build-lane}"
+: "${DPDK_BIN:=}"
 : "${MOCK_DRIVER_REPO:=SchSeba/switchdev-mock-driver}"
 : "${MOCK_DRIVER_REF:=9e2defa97c10a2504ccf9f5c0884336041ab8f3e}"
 : "${CLUSTER_NAME:=ovsci}"
@@ -137,19 +138,33 @@ build_candidate() {
   cat "$OVSCI_ARTIFACTS/candidate-build.txt"
 }
 
-# The DPDK consumer (dpdk-testpmd) comes from the prebuilt $DPDK_IMAGE: a
-# static testpmd carrying the virtio-user and igb_vf PMDs the vDPA and VFIO
-# lanes need. The resolved digest is recorded per run.
+# The DPDK consumer (dpdk-testpmd) comes from the in-PR Dockerfile build:
+# DPDK_IMAGE=build-lane takes the binary the workflow's dpdk-image lane
+# exported (DPDK_BIN, downloaded artifact); any other value is an image ref
+# the runner pulls to extract /usr/local/bin/dpdk-testpmd from. The
+# baseline-ISA build is the point: the old prebuilt image carried
+# -march=native AVX-512 code that SIGILLs on part of the runner fleet.
 fetch_dpdk() {
-  log "Fetching dpdk-testpmd from $DPDK_IMAGE"
-  sudo -n podman pull "$DPDK_IMAGE" >/dev/null
-  local digest
-  digest=$(sudo -n podman inspect --format '{{.Digest}}' "$DPDK_IMAGE")
-  echo "dpdk_image=$DPDK_IMAGE digest=$digest" | tee -a "$OVSCI_ARTIFACTS/candidate-build.txt"
-  sudo -n podman run --rm -v "$STAGE":/stage:Z "$DPDK_IMAGE" \
-    cp /usr/local/bin/dpdk-testpmd /stage/bin/dpdk-testpmd
-  [[ -x "$STAGE/bin/dpdk-testpmd" ]] || die "dpdk-testpmd was not extracted"
-  sha256sum "$STAGE/bin/dpdk-testpmd" | tee -a "$OVSCI_ARTIFACTS/candidate-build.txt"
+  log "Fetching the DPDK consumer (source: ${DPDK_IMAGE:-build-lane})"
+  if [[ -z ${DPDK_IMAGE:-} || $DPDK_IMAGE == build-lane ]]; then
+    [[ -n ${DPDK_BIN:-} && -x $DPDK_BIN ]] \
+      || die "DPDK_BIN ($DPDK_BIN) is missing; the dpdk-image lane artifact did not arrive"
+    cp "$DPDK_BIN" "$STAGE/bin/dpdk-testpmd"
+    sha256sum "$STAGE/bin/dpdk-testpmd" | tee -a "$OVSCI_ARTIFACTS/candidate-build.txt"
+    echo "dpdk_source=in-run build (machine=default baseline)" \
+      | tee -a "$OVSCI_ARTIFACTS/candidate-build.txt"
+    echo "dpdk_dockerfile=tests/qemu/dpdk.Dockerfile sha256=$(sha256sum "$ROOT/tests/qemu/dpdk.Dockerfile" | cut -d' ' -f1)" \
+      | tee -a "$OVSCI_ARTIFACTS/candidate-build.txt"
+  else
+    sudo -n podman pull "$DPDK_IMAGE" >/dev/null
+    local digest
+    digest=$(sudo -n podman inspect --format '{{.Digest}}' "$DPDK_IMAGE")
+    echo "dpdk_image=$DPDK_IMAGE digest=$digest" | tee -a "$OVSCI_ARTIFACTS/candidate-build.txt"
+    sudo -n podman run --rm -v "$STAGE":/stage:Z "$DPDK_IMAGE" \
+      cp /usr/local/bin/dpdk-testpmd /stage/bin/dpdk-testpmd
+    sha256sum "$STAGE/bin/dpdk-testpmd" | tee -a "$OVSCI_ARTIFACTS/candidate-build.txt"
+  fi
+  [[ -x "$STAGE/bin/dpdk-testpmd" ]] || die "dpdk-testpmd was not staged"
 }
 
 fetch_fixtures() {
@@ -394,7 +409,7 @@ main() {
     echo "kcli=$KCLI_VERSION"
     echo "centos_image=$CENTOS_IMAGE_URL sha256=$CENTOS_IMAGE_SHA256"
     echo "k8s=$K8S_VERSION multus=$MULTUS_VERSION sndp=$SNDP_VERSION"
-    echo "cni_plugins=$CNI_PLUGINS_VERSION dpdk_image=$DPDK_IMAGE"
+    echo "cni_plugins=$CNI_PLUGINS_VERSION dpdk_source=${DPDK_IMAGE:-build-lane}"
     echo "mock_driver=$MOCK_DRIVER_REPO@$MOCK_DRIVER_REF"
   } > "$OVSCI_ARTIFACTS/pins.txt"
   host_setup
