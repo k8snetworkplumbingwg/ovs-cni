@@ -44,5 +44,6 @@ RUN curl -fsSLO "https://static.dpdk.org/rel/dpdk-${DPDK_VERSION}.tar.xz" \
 # Execute the binary once inside the image: constructors and EAL init run
 # before any output is produced, so this catches an unusable build early.
 # (EAL has no --version option; a quit-from-stdin session drives full init.
-# --no-huge because build containers carry no hugepages.)
-RUN echo quit | /usr/local/bin/dpdk-testpmd --no-huge --no-pci -- -i
+# --no-huge and a tiny pool because build containers carry no hugepages and
+# no room for the default ~370MB mbuf pool.)
+RUN echo quit | /usr/local/bin/dpdk-testpmd --no-huge --no-pci -- --total-num-mbufs=2048 -i
