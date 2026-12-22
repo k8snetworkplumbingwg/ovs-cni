@@ -55,9 +55,9 @@ jobs:
           # un-gated EVEX (the pre-main SIGILL regression class) faults
           # deterministically here, on every runner, without a CPU lottery.
           sudo apt-get install -y --no-install-recommends qemu-user >/dev/null
-          echo quit | qemu-x86_64 -cpu haswell ./dpdk-testpmd \
+          echo quit | qemu-x86_64 -cpu Haswell ./dpdk-testpmd \
             --no-huge --no-pci -- --total-num-mbufs=2048 -i >/dev/null
-          echo "portability gate passed: full EAL init on a haswell (no AVX-512) CPU"
+          echo "portability gate passed: full EAL init on a Haswell (no AVX-512) CPU"
 
       - name: Upload the binary
         uses: actions/upload-artifact@v7
