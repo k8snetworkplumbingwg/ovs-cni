@@ -345,7 +345,7 @@ mv ovs-mirror-producer ovs-mirror-consumer marker dpdk-testpmd kubectl /opt/ovsc
 # guest's NFV SIG OVS pull-in provides but the UBI9 test pods lack. Ship
 # every resolved non-glibc dependency beside the binary for the pods'
 # LD_LIBRARY_PATH (glibc stays the pod's own).
-ldd /opt/ovsci/bin/dpdk-testpmd | awk '/=> \// {print $3}' \
+ldd /opt/ovsci/bin/dpdk-testpmd | awk '/=> \// {print \$3}' \
   | grep -vE '/(ld-linux|libc|libm|libpthread|libdl|librt|libgcc_s|libstdc)\.so' \
   | while read -r lib; do cp -a "$lib" /opt/ovsci/bin/; done
 ls /opt/ovsci/bin/ | grep -c '\.so' || true
