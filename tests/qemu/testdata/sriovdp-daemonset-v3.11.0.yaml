@@ -103,4 +103,4 @@ spec:
         - name: dev-vdpa
           hostPath:
             path: __VDPA_CHARDEV__
-            type: FileOrCreate
+            type: CharDevice

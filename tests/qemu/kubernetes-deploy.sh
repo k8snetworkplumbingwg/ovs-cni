@@ -54,8 +54,9 @@ kubectl -n kube-system create configmap sriovdp-config \
   --from-file=config.json=/tmp/sriovdp-config.json --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n kube-system delete pod -l app=sriovdp --ignore-not-found=true || true
 # The vhost-vdpa char device path is fixture-fact dependent; template it
-# into the vendored DaemonSet before applying (FileOrCreate tolerates a
-# lane without the device).
+# into the vendored DaemonSet before applying. CharDevice matches the node
+# type; the fixture always publishes it (guest-devices.sh hard-fails without
+# it), so no Or-create variant is needed.
 VDPA_CHARDEV=$(jq -r .vdpa.chardev /tmp/ovsci-facts.json)
 sed "s#__VDPA_CHARDEV__#${VDPA_CHARDEV}#" "$OVSCI_TESTS/testdata/sriovdp-daemonset-v3.11.0.yaml" \
   > /tmp/sriovdp-daemonset.yaml
