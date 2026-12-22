@@ -1,9 +1,13 @@
 # Vendored from k8snetworkplumbingwg/sriov-network-device-plugin v3.11.0
-# deployments/sriovdp-daemonset.yaml with three fixture changes:
+# deployments/sriovdp-daemonset.yaml with four fixture changes:
 #   - the image tag is pinned to v3.11.0 (upstream ships :latest)
 #   - --resource-prefix=ovsci.io (short DNS-based fixture prefix)
-#   - the host /dev is mounted read-only so vDPA discovery can stat the real
-#     vhost-vdpa character devices (stock v3.11.0 has no /dev mount)
+#   - discovery-visible device paths instead of a blanket host /dev mount:
+#     mounting the whole host /dev breaks CRI-O container creation (it
+#     shadows the container's own /dev/termination-log), so bind the /dev/vfio
+#     directory and the fixture's vhost-vdpa character device (path templated
+#     as __VDPA_CHARDEV__ by kubernetes-deploy.sh, FileOrCreate so a lane
+#     without the device still schedules)
 # The stock sriovdp-config ConfigMap (key config.json at /etc/pcidp) is
 # rendered by kubernetes-deploy.sh.
 ---
@@ -66,8 +70,11 @@ spec:
           mountPath: /etc/pcidp
         - name: device-info
           mountPath: /var/run/k8s.cni.cncf.io/devinfo/dp
-        - name: host-dev
-          mountPath: /dev
+        - name: dev-vfio
+          mountPath: /dev/vfio
+          readOnly: true
+        - name: dev-vdpa
+          mountPath: __VDPA_CHARDEV__
           readOnly: true
       volumes:
         - name: devicesock
@@ -89,6 +96,11 @@ spec:
             items:
             - key: config.json
               path: config.json
-        - name: host-dev
+        - name: dev-vfio
           hostPath:
-            path: /dev
+            path: /dev/vfio
+            type: DirectoryOrCreate
+        - name: dev-vdpa
+          hostPath:
+            path: __VDPA_CHARDEV__
+            type: FileOrCreate

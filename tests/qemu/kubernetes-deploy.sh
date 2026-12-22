@@ -53,7 +53,13 @@ log "Rendered $(jq -c '.resourceList | map(.resourceName)' /tmp/sriovdp-config.j
 kubectl -n kube-system create configmap sriovdp-config \
   --from-file=config.json=/tmp/sriovdp-config.json --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n kube-system delete pod -l app=sriovdp --ignore-not-found=true || true
-kubectl apply -f "$OVSCI_TESTS/testdata/sriovdp-daemonset-v3.11.0.yaml"
+# The vhost-vdpa char device path is fixture-fact dependent; template it
+# into the vendored DaemonSet before applying (FileOrCreate tolerates a
+# lane without the device).
+VDPA_CHARDEV=$(jq -r .vdpa.chardev /tmp/ovsci-facts.json)
+sed "s#__VDPA_CHARDEV__#${VDPA_CHARDEV}#" "$OVSCI_TESTS/testdata/sriovdp-daemonset-v3.11.0.yaml" \
+  > /tmp/sriovdp-daemonset.yaml
+kubectl apply -f /tmp/sriovdp-daemonset.yaml
 kubectl -n kube-system rollout status daemonset/kube-sriov-device-plugin --timeout=300s \
   || die "device plugin rollout failed"
 
