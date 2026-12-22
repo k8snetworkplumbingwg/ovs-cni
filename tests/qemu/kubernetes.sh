@@ -196,8 +196,9 @@ EOF
   # its entries instead of testing the directory.
   [[ -z $(find "/sys/bus/pci/devices/$dev_id/net" -mindepth 1 -maxdepth 1 2>/dev/null) ]] \
     || { case_result fail "VF $dev_id still in host netns"; return; }
-  # kubelet Allocate wrote the DP DeviceInfo for this BDF.
-  ls /var/run/k8s.cni.cncf.io/devinfo/dp/ | grep -F "${dev_id//:/-}" >/dev/null \
+  # kubelet Allocate wrote the DP DeviceInfo for this BDF (the BDF keeps its
+  # colons in the file name; only the resource name is dash-joined).
+  ls /var/run/k8s.cni.cncf.io/devinfo/dp/ | grep -F -- "$dev_id" >/dev/null \
     || { case_result fail "no devinfo file for $dev_id"; return; }
   ip_pod=$(kubectl -n "$POD_NS" exec vf-pod -- ip -o addr show net1 | grep -oP 'inet \K[0-9.]+')
   ip_peer=$(kubectl -n "$POD_NS" exec vf-peer -- ip -o addr show net1 | grep -oP 'inet \K[0-9.]+')
