@@ -43,11 +43,21 @@ jobs:
           # constructor path that SIGILLs on an unportable build).
           echo quit | ./dpdk-testpmd --no-huge --no-pci -- --total-num-mbufs=2048 -i >/dev/null
 
-      - name: Preflight the binary against AVX-512 code
+      - name: Preflight the binary's portability
         run: |
           readelf -n dpdk-testpmd | grep -A1 'ISA needed' || true
           pip install --quiet --break-system-packages capstone pyelftools
-          python3 tests/qemu/dpdk-preflight.py dpdk-testpmd
+          # Diagnostic EVEX census: DPDK's machine=default build keeps its
+          # AVX-512 code inside runtime-CPUID-dispatched paths, so the count
+          # itself is not the gate.
+          python3 tests/qemu/dpdk-preflight.py dpdk-testpmd || true
+          # THE gate: execute the binary on a CPU without AVX-512. Any
+          # un-gated EVEX (the pre-main SIGILL regression class) faults
+          # deterministically here, on every runner, without a CPU lottery.
+          sudo apt-get install -y --no-install-recommends qemu-user >/dev/null
+          echo quit | qemu-x86_64 -cpu haswell ./dpdk-testpmd \
+            --no-huge --no-pci -- --total-num-mbufs=2048 -i >/dev/null
+          echo "portability gate passed: full EAL init on a haswell (no AVX-512) CPU"
 
       - name: Upload the binary
         uses: actions/upload-artifact@v7

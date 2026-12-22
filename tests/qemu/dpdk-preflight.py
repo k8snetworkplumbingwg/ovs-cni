@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Portability preflight for the DPDK consumer binary.
+"""EVEX census for the DPDK consumer binary.
 
-Fails when the binary contains AVX-512 (EVEX-prefixed) instructions: the
-GitHub-hosted fleet mixes Xeon generations and AMD pools without AVX-512,
-and a binary built with a native march crashes there during pre-main
-constructors before it can print anything. A byte-grep over `objdump -d`
-is not good enough (wrapped encodings put arbitrary bytes at line starts),
-so this sweeps every executable section with capstone and only counts real
-instruction boundaries. Usage: dpdk-preflight.py <binary>
+Counts AVX-512 (EVEX-prefixed) instructions across every executable
+section with capstone (a byte-grep over `objdump -d` is not good enough:
+wrapped encodings put arbitrary bytes at line starts).
+
+A machine=default DPDK build still contains some EVEX: DPDK compiles a
+handful of files with explicit AVX-512 flags for runtime-CPUID-dispatched
+fast paths, which never execute on a CPU without AVX-512. The portability
+GATE is therefore behavioral (the workflow runs the binary under
+qemu-x86_64 -cpu haswell); this census is the diagnostic that explains a
+gate failure. Exit status is always 0 unless --gate is passed, which fails
+when any EVEX is found at all (only useful for builds that should carry
+none). Usage: dpdk-preflight.py [--gate] <binary>
 """
 import sys
 
@@ -19,10 +24,12 @@ SHF_EXECINSTR = 0x4
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
-        print(f"usage: {sys.argv[0]} <binary>", file=sys.stderr)
+    args = [a for a in sys.argv[1:] if a != "--gate"]
+    gate = len(args) != len(sys.argv) - 1
+    if len(args) != 1:
+        print(f"usage: {sys.argv[0]} [--gate] <binary>", file=sys.stderr)
         return 2
-    path = sys.argv[1]
+    path = args[0]
     found = []
     with open(path, "rb") as f:
         elf = ELFFile(f)
@@ -43,11 +50,13 @@ def main() -> int:
     print(f"evex_instructions={len(found)}")
     if found:
         print(
-            "binary contains AVX-512 code; rebuild with a baseline "
-            "cpu_instruction_set (the suite SIGILLs on non-AVX-512 runners)",
+            "AVX-512 instructions present; DPDK's machine=default build "
+            "keeps them inside runtime-CPUID-dispatched paths, so this is "
+            "informational unless the qemu-user gate fails",
             file=sys.stderr,
         )
-        return 1
+        if gate:
+            return 1
     return 0
 
 
