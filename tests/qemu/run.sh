@@ -341,6 +341,10 @@ curl -sfO http://192.168.120.1:$HTTP_PORT/multus-thick.yml
 curl -sfO http://192.168.120.1:$HTTP_PORT/tests.tar.gz
 mv ovs /opt/ovsci/bin/ovs.real
 mv ovs-mirror-producer ovs-mirror-consumer marker dpdk-testpmd kubectl /opt/ovsci/bin/
+# The prebuilt testpmd dynamically links libnuma and libz even though the
+# guest installs them; the UBI9 test pods do not carry them, so ship the
+# guest's copies next to the binary for the pods' LD_LIBRARY_PATH.
+cp -a /usr/lib64/libnuma.so.1* /usr/lib64/libz.so.1* /opt/ovsci/bin/
 ln -sf /opt/ovsci/bin/kubectl /usr/local/bin/kubectl
 tar -xzf cni-plugins.tgz
 mv host-local loopback static ptp dhcp portmap /opt/cni/bin/
