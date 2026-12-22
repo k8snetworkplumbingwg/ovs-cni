@@ -41,7 +41,7 @@ jobs:
           chmod +x dpdk-testpmd
           # Dynamic preflight on the runner: full EAL init (the pre-main
           # constructor path that SIGILLs on an unportable build).
-          echo quit | ./dpdk-testpmd --no-pci -- -i >/dev/null
+          echo quit | ./dpdk-testpmd --no-huge --no-pci -- -i >/dev/null
 
       - name: Preflight the binary against AVX-512 code
         run: |
