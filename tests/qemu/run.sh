@@ -347,7 +347,7 @@ mv ovs-mirror-producer ovs-mirror-consumer marker dpdk-testpmd kubectl /opt/ovsc
 # LD_LIBRARY_PATH (glibc stays the pod's own).
 ldd /opt/ovsci/bin/dpdk-testpmd | awk '/=> \// {print \$3}' \
   | grep -vE '/(ld-linux|libc|libm|libpthread|libdl|librt|libgcc_s|libstdc)\.so' \
-  | while read -r lib; do cp -a "$lib" /opt/ovsci/bin/; done
+  | while read -r lib; do cp -a "\$lib" /opt/ovsci/bin/; done
 ls /opt/ovsci/bin/ | grep -c '\.so' || true
 ln -sf /opt/ovsci/bin/kubectl /usr/local/bin/kubectl
 tar -xzf cni-plugins.tgz
