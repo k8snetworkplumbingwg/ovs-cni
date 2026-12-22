@@ -192,7 +192,9 @@ EOF
   wait_port "$rep2" || { case_result fail "rep $rep2 not on bridge"; return; }
   kubectl -n "$POD_NS" exec vf-pod -- ip link show net1 >/dev/null 2>&1 \
     || { case_result fail "net1 missing in vf-pod"; return; }
-  [[ ! -e /sys/bus/pci/devices/$dev_id/net ]] \
+  # The PCI device's net dir persists (empty) after the netdev moves; count
+  # its entries instead of testing the directory.
+  [[ -z $(find "/sys/bus/pci/devices/$dev_id/net" -mindepth 1 -maxdepth 1 2>/dev/null) ]] \
     || { case_result fail "VF $dev_id still in host netns"; return; }
   # kubelet Allocate wrote the DP DeviceInfo for this BDF.
   ls /var/run/k8s.cni.cncf.io/devinfo/dp/ | grep -F "${dev_id//:/-}" >/dev/null \
