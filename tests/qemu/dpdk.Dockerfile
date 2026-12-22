@@ -13,7 +13,7 @@
 FROM quay.io/centos/centos:stream9
 
 RUN dnf install -y --setopt=install_weak_deps=false \
-      gcc gcc-c++ make tar xz curl python3 python3-pip \
+      gcc gcc-c++ make tar xz python3 python3-pip \
       numactl-libs zlib \
     && dnf clean all \
     # meson/ninja/pyelftools from pip so the build does not depend on the
