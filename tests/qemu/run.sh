@@ -341,10 +341,14 @@ curl -sfO http://192.168.120.1:$HTTP_PORT/multus-thick.yml
 curl -sfO http://192.168.120.1:$HTTP_PORT/tests.tar.gz
 mv ovs /opt/ovsci/bin/ovs.real
 mv ovs-mirror-producer ovs-mirror-consumer marker dpdk-testpmd kubectl /opt/ovsci/bin/
-# The prebuilt testpmd dynamically links libnuma and libz even though the
-# guest installs them; the UBI9 test pods do not carry them, so ship the
-# guest's copies next to the binary for the pods' LD_LIBRARY_PATH.
-cp -a /usr/lib64/libnuma.so.1* /usr/lib64/libz.so.1* /opt/ovsci/bin/
+# The prebuilt testpmd links libnuma, libz and the rdma/mlx DSOs that the
+# guest's NFV SIG OVS pull-in provides but the UBI9 test pods lack. Ship
+# every resolved non-glibc dependency beside the binary for the pods'
+# LD_LIBRARY_PATH (glibc stays the pod's own).
+ldd /opt/ovsci/bin/dpdk-testpmd | awk '/=> \// {print $3}' \
+  | grep -vE '/(ld-linux|libc|libm|libpthread|libdl|librt|libgcc_s|libstdc)\.so' \
+  | while read -r lib; do cp -a "$lib" /opt/ovsci/bin/; done
+ls /opt/ovsci/bin/ | grep -c '\.so' || true
 ln -sf /opt/ovsci/bin/kubectl /usr/local/bin/kubectl
 tar -xzf cni-plugins.tgz
 mv host-local loopback static ptp dhcp portmap /opt/cni/bin/
