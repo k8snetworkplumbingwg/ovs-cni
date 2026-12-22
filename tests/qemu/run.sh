@@ -356,12 +356,15 @@ curl -sfO http://192.168.120.1:$HTTP_PORT/multus-thick.yml
 curl -sfO http://192.168.120.1:$HTTP_PORT/tests.tar.gz
 mv ovs /opt/ovsci/bin/ovs.real
 mv ovs-mirror-producer ovs-mirror-consumer marker dpdk-testpmd kubectl /opt/ovsci/bin/
+chmod 755 /opt/ovsci/bin/dpdk-testpmd
 # The prebuilt testpmd links libnuma, libz and the rdma/mlx DSOs that the
 # guest's NFV SIG OVS pull-in provides but the UBI9 test pods lack. Ship
 # every resolved non-glibc dependency beside the binary for the pods'
-# LD_LIBRARY_PATH (glibc stays the pod's own).
+# LD_LIBRARY_PATH (glibc stays the pod's own). The chmod above matters:
+# ldd refuses a non-executable binary and the empty grep would trip
+# pipefail.
 ldd /opt/ovsci/bin/dpdk-testpmd | awk '/=> \// {print \$3}' \
-  | grep -vE '/(ld-linux|libc|libm|libpthread|libdl|librt|libgcc_s|libstdc)\.so' \
+  | { grep -vE '/(ld-linux|libc|libm|libpthread|libdl|librt|libgcc_s|libstdc)\.so' || true; } \
   | while read -r lib; do cp -L "\$lib" /opt/ovsci/bin/; done
 ls /opt/ovsci/bin/ | grep -c '\.so' || true
 ln -sf /opt/ovsci/bin/kubectl /usr/local/bin/kubectl
