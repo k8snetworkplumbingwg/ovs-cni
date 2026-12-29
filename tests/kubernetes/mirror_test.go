@@ -104,7 +104,9 @@ var testMirrorFunc = func(version string) {
 						Eventually(func() string {
 							// Ping each iteration so mirrored traffic is captured even
 							// if the OVS mirror was not yet fully configured on earlier attempts.
-							_ = clusterApi.PingFromPod(podProd1Name, "test", ipPodProd2.String())
+							if err := clusterApi.PingFromPod(podProd1Name, "test", ipPodProd2.String()); err != nil {
+								_, _ = fmt.Fprintf(GinkgoWriter, "ping %s -> %s failed: %v\n", podProd1Name, ipPodProd2.String(), err)
+							}
 							out, err := clusterApi.ReadFileFromPod(podConsName, "test", "/tcpdump.log")
 							if err != nil {
 								return fmt.Sprintf("failed to read /tcpdump.log: %v", err)

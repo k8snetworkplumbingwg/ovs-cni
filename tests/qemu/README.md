@@ -37,8 +37,9 @@ counting IPAM fixture that records IPAM invocations.
 
 ## Layout
 
-- `run.sh` — runner-side orchestration: host bootstrap, candidate build,
-  DPDK consumer staging, VM/cluster bring-up, staging, phase execution.
+- `run.sh` — runner-side orchestration: host bootstrap, candidate build
+  (including the Kubernetes e2e Ginkgo binary), DPDK consumer staging,
+  VM/cluster bring-up, staging, phase execution.
 - `dpdk.Dockerfile` — builds the portable DPDK 24.11.3 consumer image
   (`-Dmachine=default` baseline ISA, virtio + e1000 PMDs only); the
   workflow's `dpdk-image` lane builds it and hands the binary to the suite
@@ -57,13 +58,27 @@ counting IPAM fixture that records IPAM invocations.
   reporting, CNI invocation, OVS and counter assertions).
 - `direct-cni.sh` — guest: direct binary suite (real `ip netns` sandboxes,
   CNI 1.0.0 stdin, ADD/CHECK/DEL assertions).
-- `kubernetes-deploy.sh` — runner: pinned Multus + device plugin deployment
-  from the live device facts, one resource pool per selected mode.
-- `kubernetes.sh` — guest: Kubernetes allocation suite (real pods, resource
-  requests, DeviceInfo correlation, traffic, teardown, reallocation).
+- `kubernetes-deploy.sh` — runner: pinned Multus, the fixture marker
+  DaemonSet (the staged candidate marker binary) and the SR-IOV device
+  plugin deployment from the live device facts, one resource pool per
+  selected mode.
 - `collect.sh`, `cleanup.sh` — diagnostics and teardown.
 - `testdata/` — pinned manifests and fixtures (device plugin DaemonSet,
-  counting IPAM, tee shim, packet helpers).
+  marker fixture DaemonSet, counting IPAM, tee shim, packet helpers).
+
+The Kubernetes phase runs the repository's Ginkgo/Gomega e2e suite
+(`tests/kubernetes`, the same suite the kind lane ran) inside the guest:
+the generic pod/marker/mirror specs plus the device lanes (veth,
+kernel-vf, vfio, vdpa) that replaced the former `kubernetes.sh` bash
+suite. The lanes are environment agnostic: they discover the SR-IOV
+topology from `devlink`/sysfs (the same vendor-neutral interface for
+the pinned mock device and for real switchdev NICs) and adapt their
+staging through `LANE_*` environment variables (resource pool names,
+dpdk-testpmd path, shim records dir), so the same specs run on any node
+that provides the fixtures — including bare metal. The test binary
+executes on the node itself with `OVS_NODE_EXEC=local`, so node-level
+assertions are plain local commands, and it emits its JUnit report into
+the suite artifacts next to the direct-CNI results.
 
 ## Local iteration
 

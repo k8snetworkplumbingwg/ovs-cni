@@ -16,6 +16,7 @@ NODE="$VM.${CLUSTER_NAME}.lab"
 KUBECONFIG=${KUBECONFIG:-/tmp/ovsci-stage/kubeconfig}
 export KUBECONFIG
 : "${MODES:=veth,kernel-vf,vfio,vdpa}"
+: "${MULTUS_VERSION:=v4.3.2}"
 
 mode_on() { [[ ",$MODES," == *",$1,"* ]]; }
 
@@ -26,12 +27,31 @@ log "Fetching guest device facts"
 printf '%s\n' 'cat /opt/ovsci/device-facts.json' | sudo -n kcli ssh "$VM" "sudo bash -s" \
   > /tmp/ovsci-facts.json || die "cannot read device facts"
 jq -e '.vfs | length' /tmp/ovsci-facts.json >/dev/null || die "device facts missing"
-log "Deploying pinned Multus v4.3.2 (thick)"
-kubectl apply -f /tmp/ovsci-stage/multus-thick.yml > /dev/null
+log "Deploying pinned Multus ${MULTUS_VERSION} (thick)"
+# The tagged manifest still references the floating snapshot-thick image;
+# pin it to the release tag like the kind lane does (cluster/up.sh).
+sed "s/:snapshot-thick/:${MULTUS_VERSION}-thick/g" /tmp/ovsci-stage/multus-thick.yml \
+  | kubectl apply -f - > /dev/null
 kubectl -n kube-system rollout status daemonset/kube-multus-ds --timeout=420s \
   || die "multus rollout failed"
 MULTUS_IMAGE=$(kubectl -n kube-system get ds kube-multus-ds -o jsonpath='{.spec.template.spec.containers[0].image}')
 echo "multus image: $MULTUS_IMAGE"
+
+# The Ginkgo suite (tests/kubernetes) also runs the candidate marker: deploy
+# it as a fixture DaemonSet that runs the staged binary directly. The stock
+# ovs-cni.yml DaemonSet would overwrite the CI-only shim in /opt/cni/bin
+# with its initContainer copy.
+log "Deploying the fixture marker DaemonSet (candidate marker binary)"
+kubectl apply -f "$OVSCI_TESTS/testdata/marker-daemonset.yaml"
+kubectl -n kube-system rollout status daemonset/ovs-cni-marker-fixture --timeout=300s \
+  || die "marker rollout failed"
+
+# Both test pod images: the QEMU lanes run UBI9 pods, the generic Ginkgo
+# tests run the alpine pods used by the kind lane before.
+log "Pre-pulling the test pod images"
+printf '%s\n' 'crictl pull registry.access.redhat.com/ubi9/ubi >/dev/null 2>&1 || echo pull-failed
+crictl pull quay.io/jitesoft/alpine >/dev/null 2>&1 || echo pull-failed' \
+  | sudo -n kcli ssh "$VM" "sudo bash -s" || true
 
 # One resource pool per selected mode, rendered from the live facts. In the
 # stock v3.11.0 config schema vdpaType is a selector field.
@@ -87,7 +107,4 @@ for i in $(seq 1 60); do
   [[ $i -lt 60 ]] || { kubectl -n kube-system logs daemonset/kube-sriov-device-plugin --tail=50; die "allocatable resources never appeared: $out"; }
 done
 
-log "Pre-pulling the test pod image"
-printf '%s\n' 'crictl pull registry.access.redhat.com/ubi9/ubi >/dev/null 2>&1 || echo pull-failed' \
-  | sudo -n kcli ssh "$VM" "sudo bash -s" || true
 log "Kubernetes provisioning complete"

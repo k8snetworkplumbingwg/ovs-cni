@@ -37,9 +37,13 @@ func TestPlugin(t *testing.T) {
 var _ = BeforeSuite(func() {
 	flag.Parse()
 
-	// Change to root directory some test expect that
-	err := os.Chdir("../../")
-	Expect(err).NotTo(HaveOccurred())
+	// Change to root directory some test expect that. On the QEMU guest the
+	// suite runs on the node itself (OVS_NODE_EXEC=local) and there is no
+	// repository checkout to change into.
+	if os.Getenv("OVS_NODE_EXEC") != "local" {
+		err := os.Chdir("../../")
+		Expect(err).NotTo(HaveOccurred())
+	}
 
 	clusterApi = clusterapi.NewClusterAPI(*kubeconfig)
 	clusterApi.CleanupTestNamespaces()

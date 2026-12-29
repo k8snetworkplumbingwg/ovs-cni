@@ -64,6 +64,7 @@ cat /sys/kernel/debug/mock_smartnic/*/stats > $D/sys/mock-stats.txt 2>&1
 cat /sys/kernel/debug/mock_smartnic/*/flows > $D/sys/mock-flows.txt 2>&1
 ovs-vsctl --timeout=5 show > $D/ovs/show.txt 2>&1
 ovs-vsctl --timeout=5 list Open_vSwitch > $D/ovs/ovs.txt 2>&1
+ovs-vsctl --timeout=5 list Mirror > $D/ovs/mirrors.txt 2>&1
 ovs-vsctl --timeout=5 list Interface > $D/ovs/interfaces.txt 2>&1
 ovs-appctl dpctl/dump-flows --names > $D/ovs/flows.txt 2>&1
 ovs-appctl dpctl/dump-flows --names type=offloaded > $D/ovs/flows-offloaded.txt 2>&1

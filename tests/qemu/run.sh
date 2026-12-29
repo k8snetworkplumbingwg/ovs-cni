@@ -131,6 +131,11 @@ build_candidate() {
     local dir=${c%%:*} out=${c##*:}
     (cd "cmd/$dir" && CGO_ENABLED=0 go build -tags no_openssl -o "$STAGE/bin/$out" .)
   done
+  # The Kubernetes e2e suite runs as a Ginkgo binary inside the guest
+  # (next to the real kubelet/OVS), so node-level assertions are plain
+  # local commands.
+  log "Building the Kubernetes e2e test binary"
+  (cd tests/kubernetes && CGO_ENABLED=0 go test -c -o "$STAGE/bin/kubernetes-tests.test" .)
   {
     echo "source_revision=$(git rev-parse HEAD)"
     sha256sum "$STAGE"/bin/*
@@ -350,12 +355,13 @@ curl -sfO http://192.168.120.1:$HTTP_PORT/bin/ovs-mirror-consumer
 curl -sfO http://192.168.120.1:$HTTP_PORT/bin/marker
 curl -sfO http://192.168.120.1:$HTTP_PORT/bin/dpdk-testpmd
 curl -sfO http://192.168.120.1:$HTTP_PORT/bin/kubectl
+curl -sfO http://192.168.120.1:$HTTP_PORT/bin/kubernetes-tests.test
 curl -sfO http://192.168.120.1:$HTTP_PORT/cni-plugins.tgz
 curl -sfO http://192.168.120.1:$HTTP_PORT/mock-driver.tar.gz
 curl -sfO http://192.168.120.1:$HTTP_PORT/multus-thick.yml
 curl -sfO http://192.168.120.1:$HTTP_PORT/tests.tar.gz
 mv ovs /opt/ovsci/bin/ovs.real
-mv ovs-mirror-producer ovs-mirror-consumer marker dpdk-testpmd kubectl /opt/ovsci/bin/
+mv ovs-mirror-producer ovs-mirror-consumer marker dpdk-testpmd kubectl kubernetes-tests.test /opt/ovsci/bin/
 chmod 755 /opt/ovsci/bin/dpdk-testpmd
 # The prebuilt testpmd links libnuma, libz and the rdma/mlx DSOs that the
 # guest's NFV SIG OVS pull-in provides but the UBI9 test pods lack. Ship
@@ -381,6 +387,9 @@ chmod 755 /opt/ovsci/bin/* /opt/ovsci-tests/*.sh /opt/ovsci-tests/lib/*.sh \
 # CI-only tee shim: records the exact delegate stdin/env/stdout of every CNI
 # call, then execs the unchanged candidate binary unchanged.
 cp /opt/ovsci/bin/ovs.real /opt/cni/bin/ovs.real
+# The mirror delegates must sit in kubelet's CNI bin dir for the Ginkgo
+# suite's mirror-chaining NADs.
+cp /opt/ovsci/bin/ovs-mirror-producer /opt/ovsci/bin/ovs-mirror-consumer /opt/cni/bin/
 sed -e 's#@OVSCA@#/opt/cni/bin/ovs.real#' /opt/ovsci-tests/testdata/ovs-shim > /opt/cni/bin/ovs
 chmod 755 /opt/cni/bin/ovs /opt/cni/bin/counting-ipam
 sha256sum /opt/cni/bin/ovs.real /opt/ovsci/bin/dpdk-testpmd
@@ -441,10 +450,13 @@ main() {
   fi
 
   if requires_modes; then
-    log "Running the Kubernetes suite"
+    log "Running the Kubernetes e2e suite (Ginkgo, in-guest)"
     export KUBECONFIG="$STAGE/kubeconfig"
     bash "$OVSCI_TESTS/kubernetes-deploy.sh"
-    gssh "MODES=$MODES bash /opt/ovsci-tests/kubernetes.sh" || die "kubernetes suite failed"
+    # The suite runs on the node itself: node commands execute locally
+    # (OVS_NODE_EXEC=local) and the JUnit report joins the suite artifacts.
+    gssh "mkdir -p /var/tmp/ovsci-results && cd /opt/ovsci && MODES=$MODES OVS_NODE_EXEC=local OVS_WORKER_NODE=$NODE KUBECONFIG=/etc/kubernetes/admin.conf /opt/ovsci/bin/kubernetes-tests.test -kubeconfig=/etc/kubernetes/admin.conf -ginkgo.v -ginkgo.no-color -test.timeout 40m -ginkgo.junit-report=/var/tmp/ovsci-results/junit-kubernetes-ginkgo.xml" \
+      || die "kubernetes e2e suite failed"
   fi
 
   log "Suite complete"

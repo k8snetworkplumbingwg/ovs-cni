@@ -38,6 +38,12 @@ func WorkerNode() string {
 }
 
 func RunAtNode(node string, command ...string) (string, error) {
+	// On the QEMU guest the suite runs on the node itself (OVS_NODE_EXEC=local),
+	// so node commands execute directly instead of through the kind exec helper.
+	if os.Getenv("OVS_NODE_EXEC") == "local" {
+		return cmd.Run(command[0], command[1:]...)
+	}
+
 	execScript := "./cluster/exec.sh"
 	execArgs := []string{node, "--"}
 	execArgs = append(execArgs, command...)
