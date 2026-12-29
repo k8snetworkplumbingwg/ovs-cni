@@ -1,0 +1,17 @@
+#!/bin/bash
+# CI-only CNI tee shim installed as /opt/cni/bin/ovs. It records the exact
+# stdin, environment and stdout of every call and then execs the unchanged
+# candidate binary, so the Kubernetes suite can re-invoke CHECK against the
+# real delegate config and the exact ADD result captured from kubelet traffic.
+# @OVSCA@ is replaced with the real binary path at install time.
+set -u
+d=/var/run/ovsci-cni-calls
+mkdir -p "$d" 2>/dev/null || true
+id="$(date +%s%N)-$$-${CNI_COMMAND:-none}-${CNI_CONTAINERID:-none}-${CNI_IFNAME:-none}"
+env > "$d/$id.env" 2>/dev/null || true
+cat > "$d/$id.stdin" 2>/dev/null || true
+@OVSCA@ "$@" < "$d/$id.stdin" > "$d/$id.stdout" 2> "$d/$id.stderr"
+rc=$?
+cat "$d/$id.stdout" 2>/dev/null || true
+cat "$d/$id.stderr" 2>/dev/null >&2 || true
+exit $rc
