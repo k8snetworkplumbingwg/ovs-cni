@@ -1,0 +1,40 @@
+#!/bin/bash
+# CI-only counting IPAM plugin. Behaves as a minimal host-local DHCP-style
+# plugin: on ADD it prints a fixed result with one IPv4 address and records
+# the call, on CHECK it records the call and exits 0, on DEL it records the
+# call and exits 0. The ovs-cni userspace SR-IOV and vDPA paths skip the IPAM
+# ADD/CHECK while still running IPAM DEL, and the suite asserts exactly that
+# asymmetry from the log below.
+set -u
+LOG=${OVSCI_IPAM_LOG:-/var/run/ovsci-cni-calls/counting-ipam.log}
+mkdir -p "$(dirname "$LOG")" 2>/dev/null || true
+echo "${CNI_COMMAND:-none} ${CNI_CONTAINERID:-none} ${CNI_IFNAME:-none} $(date +%s%N)" >> "$LOG" 2>/dev/null || true
+
+case "${CNI_COMMAND:-}" in
+  ADD)
+    cat <<EOF
+{
+  "cniVersion": "1.0.0",
+  "interfaces": [
+    {"name": "${CNI_IFNAME:-eth0}", "sandbox": "${CNI_NETNS:-}"},
+    {"name": "veth0"}
+  ],
+  "ips": [
+    {
+      "version": "4",
+      "address": "10.250.${OVSCI_IPAM_SUBNET:-0}.123/24",
+      "gateway": "10.250.${OVSCI_IPAM_SUBNET:-0}.1"
+    }
+  ],
+  "routes": []
+}
+EOF
+    ;;
+  CHECK|DEL)
+    ;;
+  *)
+    echo "unsupported CNI_COMMAND ${CNI_COMMAND:-}" >&2
+    exit 1
+    ;;
+esac
+exit 0
